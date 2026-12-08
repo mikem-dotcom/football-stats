@@ -60,6 +60,14 @@ tfoot td{font-weight:700;background:#f7f9fb}
 .lock form{display:flex;flex-direction:column;gap:10px}
 .err{color:var(--loss);font-size:13px;min-height:18px}
 .danger{border-color:#f0c4c0}
+.pgrp{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:6px}.pgrp>span{width:62px}
+.pgrp .tab{padding:7px 12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-width:52px;padding:7px 5px;border:1px solid var(--line);border-radius:9px;background:#fff;font-weight:800;font-size:17px;cursor:pointer;display:flex;flex-direction:column;align-items:center;line-height:1.1;color:var(--ink)}
+.chip small{font-size:10px;font-weight:500;color:var(--mute)}
+.chip.on{background:var(--brand);color:#fff;border-color:var(--brand)}.chip.on small{color:#cfd9e6}
+.play{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.play .btn{padding:4px 9px}.plays.all .play.more{display:flex}.play.more{display:none}
 @media(max-width:600px){.big{font-size:28px}th,td{padding:5px 6px}}
 </style>
 </head>
@@ -197,7 +205,7 @@ function seasonTotals(tid){
   });
   return tot;
 }
-function newGame(tid, f){ return {id:uid(), teamId:tid, date:f.date||'', time:f.time||'', opponent:f.opponent||'TBD', ha:f.ha||'Home', location:f.location||'', status:'scheduled', us:[0,0,0,0,0], them:[0,0,0,0,0], stats:{}, notes:'', log:[]}; }
+function newGame(tid, f){ return {id:uid(), teamId:tid, date:f.date||'', time:f.time||'', opponent:f.opponent||'TBD', ha:f.ha||'Home', location:f.location||'', status:'scheduled', us:[0,0,0,0,0], them:[0,0,0,0,0], stats:{}, notes:'', log:[], plays:[]}; }
 
 /* ============ Lock screen ============ */
 function showLock(mode){
@@ -252,7 +260,7 @@ function showLock(mode){
     await saveNow(); startApp(); };
 }
 function migrate(db){ db.teams ||= []; db.games ||= []; db.season ||= ''; db.program ||= 'Football Program';
-  db.games.forEach(g=>{ g.us ||= [0,0,0,0,0]; g.them ||= [0,0,0,0,0]; g.stats ||= {}; g.log ||= []; }); return db; }
+  db.games.forEach(g=>{ g.us ||= [0,0,0,0,0]; g.them ||= [0,0,0,0,0]; g.stats ||= {}; g.log ||= []; g.plays ||= []; }); return db; }
 async function lockApp(){ await saveNow(); if(DB?.sync && sync.state!=='ok' && sync.state!=='err') await syncNow(); clearTimeout(sync.timer); sync.sha=null; setSync('off'); KEY=null; DB=null; SALT=null; $('#view').innerHTML=''; showLock(); }
 let idleT; function resetIdle(){ clearTimeout(idleT); if(KEY) idleT=setTimeout(()=>{ lockApp(); toast('Locked after inactivity'); }, IDLE_LOCK_MIN*60000); }
 ['click','keydown','touchstart'].forEach(ev=>document.addEventListener(ev, resetIdle, {passive:true}));
@@ -350,15 +358,90 @@ function viewSeason(t){
 }
 
 /* ============ Game ============ */
+/* ============ Play-by-play ============ */
+const PLAYS = {
+  run:  {label:'Run', grp:'Offense', slots:[{k:'car',label:'Ball carrier'}], yds:true, td:true, flag:'Fumble lost'},
+  comp: {label:'Pass ✓', grp:'Offense', slots:[{k:'qb',label:'Passer'},{k:'rcv',label:'Receiver'}], yds:true, td:true},
+  inc:  {label:'Pass ✗', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
+  intt: {label:'INT thrown', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
+  pat:  {label:'PAT', grp:'Offense', slots:[{k:'kp',label:'Scored/kicked by',opt:true}], pts:true},
+  fg:   {label:'Field goal', grp:'Offense', slots:[{k:'kp',label:'Kicker'}]},
+  tkl:  {label:'Tackle', grp:'Defense', slots:[{k:'tk',label:'Tackler(s) — tap all who made it',multi:true}], flag:'For loss'},
+  sack: {label:'Sack', grp:'Defense', slots:[{k:'tk',label:'Sacked by'}]},
+  int:  {label:'Interception', grp:'Defense', slots:[{k:'tk',label:'Intercepted by'}], td:true},
+  fum:  {label:'Fumble', grp:'Defense', slots:[{k:'ff',label:'Forced by',opt:true},{k:'fr',label:'Recovered by',opt:true}], td:true},
+  pd:   {label:'Pass defended', grp:'Defense', slots:[{k:'tk',label:'Defended by'}]},
+  ret:  {label:'Return TD', grp:'Special', slots:[{k:'tk',label:'Returner'}]},
+  saf:  {label:'Safety', grp:'Special', slots:[{k:'tk',label:'Tackler',opt:true}]}
+};
+const QN = ['Q1','Q2','Q3','Q4','OT'];
+function freshPlay(type, keep){ return {type, sel: keep||{}, yds:'', neg:false, td:false, flag:false, pts:ui.play?.pts||1, gid:ui.play?.gid}; }
+ui.play = freshPlay('run');
+const shortP = pid => { for(const t of DB.teams){ const p=t.players.find(x=>x.id===pid); if(p) return `#${p.num} ${p.last||p.first}`; } return '(removed)'; };
+function buildPlay(P){
+  const s=P.sel, y=(P.neg?-1:1)*num(P.yds), d={}; let pts=0;
+  const add=(pid,k,v=1)=>{ if(!pid||!v) return; const o=(d[pid] ||= {}); o[k]=(o[k]||0)+v; };
+  switch(P.type){
+    case 'run':  add(s.car,'ra'); add(s.car,'ry',y); if(P.td){ add(s.car,'rtd'); pts=6; } if(P.flag) add(s.car,'fum'); break;
+    case 'comp': add(s.qb,'pc'); add(s.qb,'pa'); add(s.qb,'py',y); add(s.rcv,'rec'); add(s.rcv,'recy',y); if(P.td){ add(s.qb,'ptd'); add(s.rcv,'rectd'); pts=6; } break;
+    case 'inc':  add(s.qb,'pa'); break;
+    case 'intt': add(s.qb,'pa'); add(s.qb,'pint'); break;
+    case 'pat':  add(s.kp,'pat'); pts=P.pts; break;
+    case 'fg':   add(s.kp,'fg'); pts=3; break;
+    case 'tkl':  (s.tk||[]).forEach(id=>{ add(id,'tk'); if(P.flag) add(id,'tfl'); }); break;
+    case 'sack': add(s.tk,'sk'); add(s.tk,'tk'); add(s.tk,'tfl'); break;
+    case 'int':  add(s.tk,'dint'); if(P.td){ add(s.tk,'dtd'); pts=6; } break;
+    case 'fum':  add(s.ff,'ff'); add(s.fr,'fr'); if(P.td){ add(s.fr,'dtd'); pts=6; } break;
+    case 'pd':   add(s.tk,'pd'); break;
+    case 'ret':  add(s.tk,'rettd'); pts=6; break;
+    case 'saf':  add(s.tk,'tk'); pts=2; break;
+  }
+  const T=PLAYS[P.type], who=T.slots.map(sl=>[].concat(s[sl.k]||[]).map(shortP).join(', ')).filter(Boolean);
+  let desc = T.label + (who.length?' · '+who.join(' → '):'');
+  if(T.yds) desc += ` · ${y} yd${Math.abs(y)===1?'':'s'}`;
+  if(P.type==='pat') desc += ` (${P.pts} pt)`;
+  if(P.td) desc += ' · TD'; if(P.flag) desc += ' · '+T.flag;
+  return {delta:d, pts, desc};
+}
+function applyDelta(g, delta, sign){
+  for(const pid in delta){ const st = g.stats[pid] ||= {};
+    for(const k in delta[pid]){ st[k]=num(st[k])+sign*delta[pid][k]; if(!st[k]) delete st[k]; }
+    if(!Object.keys(st).length) delete g.stats[pid]; }
+}
+function playPad(g){
+  const t=team(g.teamId), P=ui.play, T=PLAYS[P.type], ps=sortedPlayers(t), q=ui.q[g.id] ?? lastQ(g);
+  if(!ps.length) return `<h2>Log a play</h2><p class="mute">Add players to the <a href="#/team/${t.id}/roster">roster</a> first.</p>`;
+  const grp = name => `<div class="pgrp"><span class="small mute">${name}</span>${Object.entries(PLAYS).filter(([,v])=>v.grp===name).map(([k,v])=>`<button class="tab ${P.type===k?'on':''}" data-act="ptype" data-t="${k}">${v.label}</button>`).join('')}</div>`;
+  const chips = sl => `<div class="small mute" style="margin:8px 0 4px">${sl.label}${sl.opt?' <i>(optional)</i>':''}</div><div class="chips">${ps.map(p=>{
+      const on = sl.multi ? (P.sel[sl.k]||[]).includes(p.id) : P.sel[sl.k]===p.id;
+      return `<button class="chip ${on?'on':''}" data-act="pick" data-slot="${sl.k}" data-pid="${p.id}" title="${esc(pname(p))}">${esc(p.num||'?')}<small>${esc((p.last||p.first||'').slice(0,8))}</small></button>`; }).join('')}</div>`;
+  const recent = g.plays.slice().reverse();
+  return `<div class="row" style="justify-content:space-between"><h2 style="margin:0">Log a play</h2><span class="pill">${QN[q]} — change quarter above</span></div>
+    <div style="margin-top:8px">${grp('Offense')}${grp('Defense')}${grp('Special')}</div>
+    ${T.slots.map(chips).join('')}
+    <div class="row" style="margin-top:12px;align-items:center">
+      ${T.yds?`<button class="btn ${P.neg?'warn':'alt'}" data-act="pneg" title="Loss of yards">${P.neg?'−':'+'}</button><input id="pyds" inputmode="numeric" pattern="[0-9]*" placeholder="Yards" value="${esc(P.yds)}" style="width:90px;font-size:18px">`:''}
+      ${T.td?`<button class="btn ${P.td?'gold':'alt'}" data-act="ptog" data-f="td">TD +6</button>`:''}
+      ${T.flag?`<button class="btn ${P.flag?'warn':'alt'}" data-act="ptog" data-f="flag">${T.flag}</button>`:''}
+      ${T.pts?[1,2].map(n=>`<button class="btn ${P.pts===n?'gold':'alt'}" data-act="ppts" data-n="${n}">+${n}</button>`).join(''):''}
+      <button class="btn" data-act="logPlay" style="margin-left:auto;padding:12px 22px;font-size:16px">✓ Log play</button></div>
+    <div style="margin-top:14px"><div class="small mute">Plays this game (${g.plays.length})</div>
+    <div class="plays">${recent.map((p,i)=>`<div class="play ${i>=8?'more':''}"><span><b>${QN[p.q]}</b> ${esc(p.desc)}${p.pts?` <span class="pill W">+${p.pts}</span>`:''}</span><button class="btn alt" data-act="delPlay" data-id="${p.id}" title="Delete play">✕</button></div>`).join('') || '<p class="mute small">No plays yet.</p>'}
+    ${recent.length>8?`<button class="btn alt" data-act="morePlays" style="margin-top:6px">Show all ${recent.length}</button>`:''}</div></div>`;
+}
+function refreshGame(g){ $('#scorecard').innerHTML=scoreCard(g); $('#playpad').innerHTML=playPad(g); $('#statsarea').innerHTML=statTable(g); }
+
 function viewGame(g){
   const t = team(g.teamId);
+  if(ui.play.gid !== g.id){ ui.play = freshPlay('run'); ui.play.gid = g.id; }
   return `<p><a href="#/team/${t.id}/games">← ${esc(t.name)} schedule</a></p>
   <div class="card" id="scorecard">${scoreCard(g)}</div>
+  <div class="card" id="playpad">${playPad(g)}</div>
   <div class="card"><h2>Game details</h2><div class="row">
     ${[['date','Date','date'],['time','Time','time'],['opponent','Opponent','text'],['location','Location','text']].map(([f,l,ty])=>`<label>${l}<input type="${ty}" data-edit="game" data-f="${f}" value="${esc(g[f])}"></label>`).join('')}
     <label>Home/Away<select data-edit="game" data-f="ha">${['Home','Away','Neutral'].map(o=>`<option ${g.ha===o?'selected':''}>${o}</option>`).join('')}</select></label></div>
     <label style="margin-top:8px">Notes<textarea data-edit="game" data-f="notes" rows="2">${esc(g.notes)}</textarea></label></div>
-  <div class="card"><h2>Player stats</h2><div class="tabs">${Object.keys(STATS).map(x=>`<button class="tab ${x===ui.group?'on':''}" data-act="group" data-g="${x}">${x}</button>`).join('')}</div>
+  <div class="card"><h2>Player stats <span class="small mute" style="font-weight:400">— filled in from plays; type here to adjust</span></h2><div class="tabs">${Object.keys(STATS).map(x=>`<button class="tab ${x===ui.group?'on':''}" data-act="group" data-g="${x}">${x}</button>`).join('')}</div>
     <div id="statsarea">${statTable(g)}</div></div>
   <div class="card danger"><button class="btn warn" data-act="delGame">Delete game</button></div>`;
 }
@@ -457,7 +540,27 @@ document.addEventListener('click', async e => {
   const a = b.dataset.act, gid = location.hash.split('/')[2], g = game(gid);
   if(a==='lock'){ e.preventDefault(); return lockApp(); }
   if(a==='group'){ ui.group=b.dataset.g; if(g){ $('#statsarea').innerHTML=statTable(g); document.querySelectorAll('[data-act=group]').forEach(x=>x.classList.toggle('on',x.dataset.g===ui.group)); } else render(); return; }
-  if(a==='q'){ ui.q[g.id]=+b.dataset.q; $('#scorecard').innerHTML=scoreCard(g); return; }
+  if(a==='q'){ ui.q[g.id]=+b.dataset.q; $('#scorecard').innerHTML=scoreCard(g); $('#playpad').innerHTML=playPad(g); return; }
+  if(a==='ptype'){ const keep = ui.play.sel.qb ? {qb:ui.play.sel.qb} : {}; const gidk=ui.play.gid; ui.play=freshPlay(b.dataset.t, keep); ui.play.gid=gidk; $('#playpad').innerHTML=playPad(g); return; }
+  if(a==='pick'){ const sl=PLAYS[ui.play.type].slots.find(x=>x.k===b.dataset.slot), id=b.dataset.pid, S=ui.play.sel;
+    if(sl.multi){ const arr=S[sl.k] ||= []; const i=arr.indexOf(id); i>=0?arr.splice(i,1):arr.push(id); } else S[sl.k] = S[sl.k]===id ? undefined : id;
+    $('#playpad').innerHTML=playPad(g); if(PLAYS[ui.play.type].yds && sl===PLAYS[ui.play.type].slots.at(-1) && S[sl.k]) $('#pyds')?.focus(); return; }
+  if(a==='pneg'){ ui.play.neg=!ui.play.neg; $('#playpad').innerHTML=playPad(g); return; }
+  if(a==='ptog'){ ui.play[b.dataset.f]=!ui.play[b.dataset.f]; $('#playpad').innerHTML=playPad(g); return; }
+  if(a==='ppts'){ ui.play.pts=+b.dataset.n; $('#playpad').innerHTML=playPad(g); return; }
+  if(a==='morePlays'){ b.closest('.plays').classList.add('all'); b.remove(); return; }
+  if(a==='logPlay'){ const P=ui.play, T=PLAYS[P.type];
+    const missing=T.slots.find(sl=>!sl.opt && !(sl.multi ? (P.sel[sl.k]||[]).length : P.sel[sl.k]));
+    if(missing) return toast('Pick: '+missing.label.split(' —')[0]);
+    if(T.yds && P.yds==='') return toast('Enter yards (0 is OK)');
+    const q = ui.q[g.id] ?? lastQ(g), built = buildPlay(P);
+    applyDelta(g, built.delta, 1); if(built.pts) g.us[q]=num(g.us[q])+built.pts;
+    g.plays.push({id:uid(), q, type:P.type, desc:built.desc, delta:built.delta, pts:built.pts, at:Date.now()});
+    if(g.status==='scheduled') g.status='live'; ui.q[g.id]=q;
+    const gidk=P.gid; ui.play=freshPlay(P.type, P.sel.qb?{qb:P.sel.qb}:{}); ui.play.gid=gidk;
+    refreshGame(g); save(); toast(built.pts?`Logged · +${built.pts}`:'Play logged'); return; }
+  if(a==='delPlay'){ const pl=g.plays.find(x=>x.id===b.dataset.id); if(!pl || !confirm('Delete this play? Its stats and points are removed.')) return;
+    applyDelta(g, pl.delta, -1); if(pl.pts) g.us[pl.q]=num(g.us[pl.q])-pl.pts; g.plays=g.plays.filter(x=>x!==pl); refreshGame(g); save(); return; }
   if(a==='pts'){ const q = ui.q[g.id] ?? lastQ(g), side=b.dataset.side, p=+b.dataset.p;
     g[side][q]=num(g[side][q])+p; g.log.push({side,q,p}); if(g.log.length>60) g.log.shift();
     if(g.status==='scheduled') g.status='live'; ui.q[g.id]=q; $('#scorecard').innerHTML=scoreCard(g); save(); return; }
@@ -488,6 +591,8 @@ document.addEventListener('click', async e => {
   if(a==='wipe'){ if(confirm('Erase ALL data on this device? Export a backup first if you need it.') && confirm('Are you sure?')){ clearTimeout(saveTimer); localStorage.removeItem(VAULT); KEY=null; DB=null; location.hash=''; showLock(); } return; }
 });
 
+document.addEventListener('input', e => { if(e.target.id==='pyds'){ e.target.value=e.target.value.replace(/[^0-9]/g,''); ui.play.yds=e.target.value; } });
+document.addEventListener('keydown', e => { if(e.target.id==='pyds' && e.key==='Enter'){ e.preventDefault(); document.querySelector('[data-act=logPlay]')?.click(); } });
 document.addEventListener('change', async e => {
   const el = e.target; if(!DB) return;
   if(el.id==='importFile'){ const f=el.files[0]; if(!f) return;

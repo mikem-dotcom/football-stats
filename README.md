@@ -48,5 +48,6 @@ When the token expires, create a new one and reconnect in Settings.
 - **Games:** add games with date, time, opponent, home/away and location.
 - **Live scoring:** pick the quarter and tap +6 / +1 / +2 / +3 for either side, with Undo. You can also type quarter scores directly. Set status to Final to count it in the record.
 - **Copy score update:** one tap copies a text like `FINAL: Varsity 28, Tigers 14` with quarter scores, ready to text or post.
-- **Player stats:** Passing, Rushing, Receiving, Defense, and Special teams per game.
+- **Play-by-play:** tap the play type, tap jersey numbers, enter yards, tap Log play. Score, player stats and season totals update instantly. Supports run, pass complete/incomplete, INT thrown, PAT (1 or 2 pts), field goal, tackles (multiple tacklers, for loss), sack, interception, fumble forced/recovered, pass defended, return TD and safety. Delete a play to reverse its stats and points.
+- **Player stats:** filled in automatically from plays; type in the table to adjust.
 - **Season stats:** totals, averages, leaders, and CSV export.
