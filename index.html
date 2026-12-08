@@ -115,9 +115,60 @@ async function openVault(v, pw){
   const pt = await crypto.subtle.decrypt({name:'AES-GCM', iv:unb64(v.iv)}, key, unb64(v.ct));
   return {key, salt, db: JSON.parse(new TextDecoder().decode(pt))};
 }
+async function decryptWith(key, v){ const pt = await crypto.subtle.decrypt({name:'AES-GCM', iv:unb64(v.iv)}, key, unb64(v.ct)); return JSON.parse(new TextDecoder().decode(pt)); }
 let saveTimer = null;
 async function saveNow(){ clearTimeout(saveTimer); saveTimer=null; if(!KEY||!DB) return; localStorage.setItem(VAULT, JSON.stringify(await encryptDB())); }
-function save(){ clearTimeout(saveTimer); saveTimer = setTimeout(()=>saveNow().then(()=>toast('Saved')), 350); }
+function save(){ if(DB) DB.updatedAt = Date.now(); clearTimeout(saveTimer); saveTimer = setTimeout(()=>saveNow().then(()=>toast('Saved')), 350); scheduleSync(); }
+
+/* ============ Cloud sync (private GitHub repo) ============ */
+const GH = 'https://api.github.com', DEFAULT_REPO = 'mikem-dotcom/football-stats-data', DATA_PATH = 'data.json';
+const sync = {sha:null, state:'off', msg:'', busy:false, again:false, timer:null};
+const ghHeaders = tok => ({'Authorization':'Bearer '+tok, 'Accept':'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28'});
+function ghError(status){ return new Error(status===401?'GitHub token is invalid or expired':status===403?'Token doesn\'t have write access to that repo':status===404?'Repo not found (check the name and token access)':'GitHub error '+status); }
+async function ghGet(cfg){
+  let r; try{ r = await fetch(`${GH}/repos/${cfg.repo}/contents/${cfg.path||DATA_PATH}`, {headers:ghHeaders(cfg.token), cache:'no-store'}); }catch(_){ throw new Error('Offline'); }
+  if(r.status===404){ const rr = await fetch(`${GH}/repos/${cfg.repo}`, {headers:ghHeaders(cfg.token), cache:'no-store'}); if(rr.ok) return null; throw ghError(rr.status); }
+  if(!r.ok) throw ghError(r.status);
+  const j = await r.json(); return {sha:j.sha, vault:JSON.parse(atob(j.content.replace(/\s/g,'')))};
+}
+async function ghPut(cfg, vault, sha){
+  const body = {message:`Update stats ${new Date().toLocaleString()}`, content:btoa(JSON.stringify(vault))}; if(sha) body.sha = sha;
+  let r; try{ r = await fetch(`${GH}/repos/${cfg.repo}/contents/${cfg.path||DATA_PATH}`, {method:'PUT', headers:{...ghHeaders(cfg.token),'Content-Type':'application/json'}, body:JSON.stringify(body)}); }catch(_){ throw new Error('Offline'); }
+  if(r.status===409||r.status===422){ const e=new Error('conflict'); e.conflict=true; throw e; }
+  if(!r.ok) throw ghError(r.status);
+  return (await r.json()).content.sha;
+}
+function setSync(state, msg=''){ sync.state=state; sync.msg=msg; const el=$('#syncInd'); if(el) el.innerHTML=syncBadge(); }
+function syncBadge(){ if(!DB?.sync) return ''; const m={ok:'☁ Synced',syncing:'☁ Syncing…',err:'⚠ Not synced',off:'☁'}; return `<a href="#/settings" title="${esc(sync.msg)}" style="${sync.state==='err'?'color:#ffb4a8':''}">${m[sync.state]||'☁'}</a>`; }
+function scheduleSync(){ if(!DB?.sync) return; clearTimeout(sync.timer); setSync('syncing'); sync.timer = setTimeout(()=>syncNow(), 1500); }
+// Compares this device with the cloud copy; the newer one wins. pw is passed at unlock (lets us open cloud data saved with a different salt).
+async function syncNow(pw){
+  if(!DB?.sync) return;
+  if(sync.busy){ sync.again=true; return; }
+  clearTimeout(sync.timer); sync.busy=true; setSync('syncing');
+  try{
+    for(let attempt=0; attempt<2; attempt++){
+      const rem = await ghGet(DB.sync); sync.sha = rem?.sha || null;
+      let remote = null;
+      if(rem){
+        try{ remote = pw ? await openVault(rem.vault, pw) : rem.vault.salt===b64(SALT) ? {db:await decryptWith(KEY, rem.vault), key:KEY, salt:SALT} : null; }catch(_){ remote = null; }
+        if(!remote) throw new Error('Cloud data uses a different password. If you changed it on another device, lock and use "Restore from cloud".');
+      }
+      const lt = DB.updatedAt||0, rt = remote?.db.updatedAt||0;
+      if(remote && rt > lt){
+        const cfg = DB.sync; DB = migrate(remote.db); DB.sync = cfg; KEY = remote.key; SALT = remote.salt;
+        await saveNow(); const ae=document.activeElement; if(!(ae && ae.matches('input,textarea,select'))) render(); toast('Updated from cloud'); break;
+      }
+      if(remote && rt === lt) break;
+      try{ sync.sha = await ghPut(DB.sync, await encryptDB(), sync.sha); break; }
+      catch(e){ if(!e.conflict || attempt) throw e; }
+    }
+    setSync('ok', 'Last synced ' + new Date().toLocaleTimeString());
+  }catch(e){ setSync('err', e.message); if(pw) toast(e.message); }
+  finally{ sync.busy=false; if(sync.again){ sync.again=false; scheduleSync(); } }
+}
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && DB?.sync && KEY) syncNow(); });
+window.addEventListener('online', ()=>{ if(DB?.sync && KEY) syncNow(); });
 window.addEventListener('beforeunload', () => { if(saveTimer) saveNow(); });
 
 /* ============ Data helpers ============ */
@@ -149,14 +200,34 @@ function seasonTotals(tid){
 function newGame(tid, f){ return {id:uid(), teamId:tid, date:f.date||'', time:f.time||'', opponent:f.opponent||'TBD', ha:f.ha||'Home', location:f.location||'', status:'scheduled', us:[0,0,0,0,0], them:[0,0,0,0,0], stats:{}, notes:'', log:[]}; }
 
 /* ============ Lock screen ============ */
-function showLock(){
+function showLock(mode){
   $('#app').hidden = true; const L = $('#lock'); L.hidden = false;
   const has = !!localStorage.getItem(VAULT);
+  const cloudLink = `<p class="small"><a href="#" id="toRestore">☁ Restore from cloud</a> <span class="mute">— already set up on another device?</span></p>`;
+  if(mode==='restore'){
+    L.innerHTML = `<div class="card"><h1>☁ Restore from cloud</h1>
+      <p class="mute small">Loads your data from your private GitHub repo.${has?' <b>This replaces the data saved on this device.</b>':''}</p>
+      <form id="restoreF"><label>Private repo<input id="rrepo" value="${esc(localStorage.getItem('fbstats.repo')||DEFAULT_REPO)}" required></label>
+      <label>GitHub access token<input type="password" id="rtok" autocomplete="off" required></label>
+      <label>App password<input type="password" id="rpw" autocomplete="current-password" required></label>
+      <button class="btn" type="submit">Restore</button><div class="err" id="err"></div></form>
+      <p class="small"><a href="#" id="toBack">← Back</a></p></div>`;
+    $('#toBack').onclick = e => { e.preventDefault(); showLock(); };
+    $('#restoreF').onsubmit = async e => { e.preventDefault(); $('#err').textContent='Connecting…';
+      const cfg = {repo:$('#rrepo').value.trim().replace(/^https:\/\/github.com\//,'').replace(/\/$/,''), path:DATA_PATH, token:$('#rtok').value.trim()};
+      try{
+        const rem = await ghGet(cfg); if(!rem) throw new Error('No saved data in that repo yet. Set up the app and connect sync in Settings first.');
+        let r; try{ r = await openVault(rem.vault, $('#rpw').value); }catch(_){ throw new Error('Wrong app password for the cloud data.'); }
+        KEY=r.key; SALT=r.salt; DB=migrate(r.db); DB.sync=cfg; sync.sha=rem.sha;
+        localStorage.setItem('fbstats.repo', cfg.repo); await saveNow(); setSync('ok','Restored from cloud'); startApp(); toast('Restored from cloud');
+      }catch(err){ $('#err').textContent = err.message; } };
+    return;
+  }
   L.innerHTML = has ? `
     <div class="card"><h1>🏈 Football Stats</h1><p class="mute small">Enter your password to unlock.</p>
     <form id="unlockF"><input type="password" id="pw" placeholder="Password" autocomplete="current-password" required autofocus>
-    <button class="btn" type="submit">Unlock</button><div class="err" id="err"></div></form>
-    <p class="small mute">Forgot it? Data can't be recovered without the password, but you can restore a backup file after resetting from Settings.</p></div>` : `
+    <button class="btn" type="submit">Unlock</button><div class="err" id="err"></div></form>${cloudLink}
+    <p class="small mute">Changed your password on another device? Use Restore from cloud with the new password.</p></div>` : `
     <div class="card"><h1>🏈 Set up Football Stats</h1>
     <p class="mute small">Create a password. Your data is encrypted with it and stays on this device. There's no reset, so keep it safe.</p>
     <form id="setupF">
@@ -166,11 +237,13 @@ function showLock(){
       <label>Team 3<input class="tn" value="Freshman"></label>
       <label>Password<input type="password" id="pw" minlength="6" autocomplete="new-password" required></label>
       <label>Confirm password<input type="password" id="pw2" minlength="6" autocomplete="new-password" required></label>
-      <button class="btn" type="submit">Create</button><div class="err" id="err"></div></form></div>`;
+      <button class="btn" type="submit">Create</button><div class="err" id="err"></div></form>${cloudLink}</div>`;
+  $('#toRestore').onclick = e => { e.preventDefault(); showLock('restore'); };
   const uf = $('#unlockF'), sf = $('#setupF');
-  if(uf) uf.onsubmit = async e => { e.preventDefault(); $('#err').textContent='Unlocking…';
-    try{ const r = await openVault(JSON.parse(localStorage.getItem(VAULT)), $('#pw').value); KEY=r.key; SALT=r.salt; DB=migrate(r.db); startApp(); }
-    catch(_){ $('#err').textContent='Wrong password.'; } };
+  if(uf) uf.onsubmit = async e => { e.preventDefault(); $('#err').textContent='Unlocking…'; const pw=$('#pw').value;
+    try{ const r = await openVault(JSON.parse(localStorage.getItem(VAULT)), pw); KEY=r.key; SALT=r.salt; DB=migrate(r.db); }
+    catch(_){ $('#err').textContent='Wrong password.'; return; }
+    startApp(); if(DB.sync) syncNow(pw); };
   if(sf) sf.onsubmit = async e => { e.preventDefault();
     if($('#pw').value !== $('#pw2').value){ $('#err').textContent='Passwords don\'t match.'; return; }
     SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey($('#pw').value, SALT);
@@ -180,7 +253,7 @@ function showLock(){
 }
 function migrate(db){ db.teams ||= []; db.games ||= []; db.season ||= ''; db.program ||= 'Football Program';
   db.games.forEach(g=>{ g.us ||= [0,0,0,0,0]; g.them ||= [0,0,0,0,0]; g.stats ||= {}; g.log ||= []; }); return db; }
-async function lockApp(){ await saveNow(); KEY=null; DB=null; SALT=null; $('#view').innerHTML=''; showLock(); }
+async function lockApp(){ await saveNow(); if(DB?.sync && sync.state!=='ok' && sync.state!=='err') await syncNow(); clearTimeout(sync.timer); sync.sha=null; setSync('off'); KEY=null; DB=null; SALT=null; $('#view').innerHTML=''; showLock(); }
 let idleT; function resetIdle(){ clearTimeout(idleT); if(KEY) idleT=setTimeout(()=>{ lockApp(); toast('Locked after inactivity'); }, IDLE_LOCK_MIN*60000); }
 ['click','keydown','touchstart'].forEach(ev=>document.addEventListener(ev, resetIdle, {passive:true}));
 function startApp(){ $('#lock').hidden = true; $('#app').hidden = false; resetIdle(); if(!location.hash) location.hash = '#/'; render(); }
@@ -193,7 +266,7 @@ function render(){
   $('#brand').textContent = `🏈 ${DB.program} ${DB.season}`;
   $('#nav').innerHTML = `<a href="#/" class="${!parts[0]?'on':''}">Dashboard</a>` +
     DB.teams.map(t=>`<a href="#/team/${t.id}/games" class="${(parts[1]===t.id||(parts[0]==='game'&&game(parts[1])?.teamId===t.id))?'on':''}">${esc(t.name)}</a>`).join('') +
-    `<a href="#/settings" class="${parts[0]==='settings'?'on':''}">Settings</a><a href="#" data-act="lock">🔒 Lock</a>`;
+    `<a href="#/settings" class="${parts[0]==='settings'?'on':''}">Settings</a><a href="#" data-act="lock">🔒 Lock</a><span id="syncInd" class="small">${syncBadge()}</span>`;
   const v = $('#view');
   if(parts[0]==='team' && team(parts[1])) v.innerHTML = viewTeam(team(parts[1]), parts[2]||'games');
   else if(parts[0]==='game' && game(parts[1])) { v.innerHTML = viewGame(game(parts[1])); }
@@ -329,6 +402,20 @@ function viewSettings(){
   <div class="card"><h2>Teams</h2>${DB.teams.map(t=>`<div class="row" style="margin-bottom:6px"><input data-edit="team" data-tid="${t.id}" value="${esc(t.name)}">
     <button class="btn alt" data-act="delTeam" data-tid="${t.id}">Delete</button></div>`).join('')}
     <button class="btn alt" data-act="addTeam">+ Add team</button></div>
+  <div class="card"><h2>☁ Cloud sync</h2>${DB.sync ? `
+    <p>Syncing to private repo <b>${esc(DB.sync.repo)}</b>.</p>
+    <p class="small ${sync.state==='err'?'':'mute'}" style="${sync.state==='err'?'color:var(--loss)':''}">${esc(sync.msg|| (sync.state==='ok'?'Up to date':'Waiting to sync'))}</p>
+    <div class="row"><button class="btn" data-act="syncNow">Sync now</button><button class="btn alt" data-act="disconnectSync">Disconnect</button></div>
+    <p class="small mute">On another device: open the app → <b>Restore from cloud</b> → enter this repo, your token, and your app password.</p>` : `
+    <p class="small mute">Saves your data, encrypted with your password, to a private GitHub repo so it's the same on your phone and computer.</p>
+    <form class="row" data-form="connectSync"><label>Private repo<input name="repo" value="${esc(DEFAULT_REPO)}" required style="width:260px"></label>
+      <label>GitHub access token<input name="token" type="password" autocomplete="off" required style="width:260px"></label><button class="btn">Connect</button></form>
+    <details class="small" style="margin-top:10px"><summary>How to get a token</summary><ol>
+      <li>On GitHub: profile picture → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b> → <b>Generate new token</b>.</li>
+      <li>Name it "Football stats", set an expiration (1 year is fine).</li>
+      <li>Repository access: <b>Only select repositories</b> → pick <b>${esc(DEFAULT_REPO.split('/')[1])}</b>.</li>
+      <li>Permissions → Repository permissions → <b>Contents: Read and write</b>.</li>
+      <li>Generate, copy the token (starts with <code>github_pat_</code>), and paste it here. Save it in your password manager for your other devices.</li></ol></details>`}</div>
   <div class="card"><h2>Backup</h2><p class="small mute">Data lives only in this browser, encrypted. Export a backup regularly, and use it to move data to your phone or another computer. The backup stays encrypted with your password.</p>
     <div class="row"><button class="btn" data-act="exportBackup">⬇ Export backup</button>
     <label class="btn alt" style="flex-direction:row;color:var(--ink)">⬆ Import backup<input type="file" accept=".json" id="importFile" hidden></label></div></div>
@@ -393,6 +480,8 @@ document.addEventListener('click', async e => {
     const lines=['Number,Player,GP,'+Object.entries(STATS).flatMap(([G,c])=>c.map(x=>`${G} ${x[1]}`)).join(',')];
     sortedPlayers(t).forEach(p=>{ const s=tot[p.id]; if(s) lines.push([p.num,pname(p),s.gp,...all.map(([k])=>num(s[k]))].map(csvCell).join(',')); });
     return download(`${t.name}-${DB.season}-stats.csv`, lines.join('\n'), 'text/csv'); }
+  if(a==='syncNow'){ await syncNow(); render(); return; }
+  if(a==='disconnectSync'){ if(confirm('Stop syncing this device? Your cloud copy stays in the repo.')){ delete DB.sync; clearTimeout(sync.timer); setSync('off'); save(); render(); } return; }
   if(a==='addTeam'){ DB.teams.push({id:uid(),name:'New Team',players:[]}); save(); render(); return; }
   if(a==='delTeam'){ const t=team(b.dataset.tid); if(confirm(`Delete ${t.name}, its roster, and all its games? This can't be undone.`)){ DB.teams=DB.teams.filter(x=>x!==t); DB.games=DB.games.filter(x=>x.teamId!==t.id); save(); render(); } return; }
   if(a==='exportBackup'){ await saveNow(); return download(`football-stats-backup-${new Date().toISOString().slice(0,10)}.json`, localStorage.getItem(VAULT), 'application/json'); }
@@ -424,7 +513,21 @@ document.addEventListener('submit', async e => {
   if(kind==='addGame'){ const g=newGame(f.dataset.tid, d); DB.games.push(g); save(); location.hash=`#/game/${g.id}`; }
   else if(kind==='addPlayer'){ team(f.dataset.tid).players.push({id:uid(), num:d.num.trim(), first:d.first.trim(), last:d.last.trim(), pos:d.pos.trim(), grade:d.grade.trim()}); save(); render(); setTimeout(()=>document.querySelector('[data-form=addPlayer] [name=num]')?.focus(),0); }
   else if(kind==='changePw'){ if(d.p1!==d.p2) return toast('Passwords don\'t match');
-    SALT=crypto.getRandomValues(new Uint8Array(16)); KEY=await deriveKey(d.p1, SALT); await saveNow(); f.reset(); toast('Password changed'); }
+    SALT=crypto.getRandomValues(new Uint8Array(16)); KEY=await deriveKey(d.p1, SALT); DB.updatedAt=Date.now(); await saveNow(); f.reset(); toast('Password changed'); if(DB.sync) syncNow(); }
+  else if(kind==='connectSync'){
+    const cfg = {repo:d.repo.trim().replace(/^https:\/\/github.com\//,'').replace(/\/$/,''), path:DATA_PATH, token:d.token.trim()};
+    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Connecting…';
+    try{
+      const meta = await fetch(`${GH}/repos/${cfg.repo}`, {headers:ghHeaders(cfg.token), cache:'no-store'});
+      if(!meta.ok) throw ghError(meta.status);
+      if(!(await meta.json()).private && !confirm('That repo is PUBLIC. Your data is still encrypted, but a private repo is strongly recommended. Continue anyway?')) throw new Error('Cancelled');
+      const rem = await ghGet(cfg);
+      if(rem && !confirm('That repo already has saved app data.\n\nOK = overwrite it with the data on this device.\nCancel = keep the cloud data (then Lock and use "Restore from cloud").')) throw new Error('Cancelled');
+      DB.sync = cfg; DB.updatedAt = Date.now(); localStorage.setItem('fbstats.repo', cfg.repo); await saveNow();
+      sync.sha = await ghPut(cfg, await encryptDB(), rem?.sha);
+      setSync('ok', 'Connected ' + new Date().toLocaleTimeString()); toast('Cloud sync connected'); render();
+    }catch(err){ if(err.message!=='Cancelled') toast(err.message); btn.disabled=false; btn.textContent='Connect'; }
+  }
 });
 
 if(!window.crypto?.subtle){ document.body.innerHTML='<p style="padding:20px">This app needs a secure (https) connection. Open it from your GitHub Pages address.</p>'; }

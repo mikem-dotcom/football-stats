@@ -16,18 +16,30 @@ To update the app later, upload a new `index.html` to the repo. Your data isn't 
 ## Privacy
 
 - The repo only holds the app's code. **No rosters, names or stats are ever uploaded to GitHub.**
-- All data is saved in your browser, encrypted with your password (AES-256). Without the password nobody can read it, even on your device.
+- All data is encrypted with your password (AES-256) on your device before it is saved or synced. Without the password nobody can read it, including GitHub.
 - There's no password reset. If you forget it, erase the data on the device and import a backup you know the password for.
 - The app locks itself after 20 minutes of no activity.
 
-## Using it on more than one device
+## Cloud sync (same data on every device)
 
-Data is stored per browser. To move it (for example to your phone for game day):
-1. **Settings → Export backup** on the device that has the data.
-2. Get the file to the other device (email it to yourself, AirDrop, etc.). It stays encrypted.
-3. Open the site there → set up any temporary password → **Settings → Import backup** → unlock with your real password.
+Data is saved, encrypted with your app password, to the private repo `mikem-dotcom/football-stats-data` (file `data.json`).
 
-Export a backup regularly; clearing browser data deletes the app's data.
+**One-time setup:**
+1. Create a GitHub token: profile picture → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+   - Repository access: **Only select repositories** → `football-stats-data`
+   - Permissions → Repository permissions → **Contents: Read and write**
+   - Copy the token (starts with `github_pat_`) and keep it in your password manager.
+2. In the app on your main device: **Settings → Cloud sync** → paste the token → **Connect**.
+
+**Each additional device (phone, laptop):** open the app → **Restore from cloud** → enter the repo, token, and app password.
+
+How it works: every change syncs about 1.5 seconds later, and the app checks for newer data whenever you unlock it or switch back to it. If two devices both changed, the most recent save wins. The header shows ☁ Synced or ⚠ Not synced (tap it for details). If you're offline, changes stay on the device and sync when you're back online.
+
+When the token expires, create a new one and reconnect in Settings.
+
+## Manual backup
+
+**Settings → Export backup** downloads an encrypted copy. **Import backup** restores it.
 
 ## Features
 
