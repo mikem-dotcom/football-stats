@@ -86,7 +86,7 @@ const VAULT = 'fbstats.vault.v1';
 const IDLE_LOCK_MIN = 20;
 const STATS = {
   Passing:   [['pc','Comp'],['pa','Att'],['py','Yds'],['ptd','TD'],['pint','INT']],
-  Rushing:   [['ra','Car'],['ry','Yds'],['rtd','TD'],['fum','Fum']],
+  Rushing:   [['ra','Car'],['ry','Yds'],['rtd','TD'],['fum','Fum'],['fuml','Lost']],
   Receiving: [['rec','Rec'],['recy','Yds'],['rectd','TD']],
   Defense:   [['tk','Tkl'],['tfl','TFL'],['sk','Sack'],['dint','INT'],['pd','PD'],['ff','FF'],['fr','FR'],['dtd','TD']],
   Special:   [['pat','PAT'],['c2','2-PT'],['rettd','Ret TD'],['fg','FG']]
@@ -361,8 +361,9 @@ function viewSeason(t){
 /* ============ Play-by-play ============ */
 const PLAYS = {
   run:  {label:'Run', grp:'Offense', slots:[{k:'car',label:'Ball carrier'}], yds:true, td:true, flag:'Fumble lost'},
-  comp: {label:'Pass ✓', grp:'Offense', slots:[{k:'qb',label:'Passer'},{k:'rcv',label:'Receiver'}], yds:true, td:true},
+  comp: {label:'Pass ✓', grp:'Offense', slots:[{k:'qb',label:'Passer'},{k:'rcv',label:'Receiver'}], yds:true, td:true, flag:'Fumble lost'},
   inc:  {label:'Pass ✗', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
+  ofum: {label:'Fumble', grp:'Offense', slots:[{k:'fb',label:'Fumbled by'},{k:'rb',label:'Recovered by (if we kept it)',opt:true}], flag:'Lost to defense'},
   intt: {label:'INT thrown', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
   pat:  {label:'PAT', grp:'Offense', slots:[{k:'kp',label:'Scored/kicked by',opt:true}], pts:true},
   two:  {label:'2-pt conv', grp:'Offense', slots:[{k:'sc',label:'Scored by (runner or receiver)'},{k:'tp',label:'Thrown by (if a pass)',opt:true}], flag:'No good'},
@@ -370,7 +371,7 @@ const PLAYS = {
   tkl:  {label:'Tackle', grp:'Defense', slots:[{k:'tk',label:'Tackler(s) — tap all who made it',multi:true}], flag:'For loss'},
   sack: {label:'Sack', grp:'Defense', slots:[{k:'tk',label:'Sacked by'}]},
   int:  {label:'Interception', grp:'Defense', slots:[{k:'tk',label:'Intercepted by'}], td:true},
-  fum:  {label:'Fumble', grp:'Defense', slots:[{k:'ff',label:'Forced by',opt:true},{k:'fr',label:'Recovered by',opt:true}], td:true},
+  fum:  {label:'Forced fumble', grp:'Defense', slots:[{k:'ff',label:'Forced by',opt:true},{k:'fr',label:'Recovered by',opt:true}], td:true},
   pd:   {label:'Pass defended', grp:'Defense', slots:[{k:'tk',label:'Defended by'}]},
   ret:  {label:'Return TD', grp:'Special', slots:[{k:'tk',label:'Returner'}]},
   saf:  {label:'Safety', grp:'Special', slots:[{k:'tk',label:'Tackler',opt:true}]}
@@ -383,8 +384,9 @@ function buildPlay(P){
   const s=P.sel, y=(P.neg?-1:1)*num(P.yds), d={}; let pts=0;
   const add=(pid,k,v=1)=>{ if(!pid||!v) return; const o=(d[pid] ||= {}); o[k]=(o[k]||0)+v; };
   switch(P.type){
-    case 'run':  add(s.car,'ra'); add(s.car,'ry',y); if(P.td){ add(s.car,'rtd'); pts=6; } if(P.flag) add(s.car,'fum'); break;
-    case 'comp': add(s.qb,'pc'); add(s.qb,'pa'); add(s.qb,'py',y); add(s.rcv,'rec'); add(s.rcv,'recy',y); if(P.td){ add(s.qb,'ptd'); add(s.rcv,'rectd'); pts=6; } break;
+    case 'run':  add(s.car,'ra'); add(s.car,'ry',y); if(P.td){ add(s.car,'rtd'); pts=6; } if(P.flag){ add(s.car,'fum'); add(s.car,'fuml'); } break;
+    case 'comp': add(s.qb,'pc'); add(s.qb,'pa'); add(s.qb,'py',y); add(s.rcv,'rec'); add(s.rcv,'recy',y); if(P.td){ add(s.qb,'ptd'); add(s.rcv,'rectd'); pts=6; } if(P.flag){ add(s.rcv,'fum'); add(s.rcv,'fuml'); } break;
+    case 'ofum': add(s.fb,'fum'); if(P.flag) add(s.fb,'fuml'); add(s.rb,'fr'); break;
     case 'inc':  add(s.qb,'pa'); break;
     case 'intt': add(s.qb,'pa'); add(s.qb,'pint'); break;
     case 'pat':  add(s.kp,'pat'); pts=P.pts; break;
