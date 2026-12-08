@@ -1,0 +1,40 @@
+# Football Stats
+
+A password-protected stats app for up to 3+ teams: rosters (CSV upload), schedule, live scoring, per-player game stats, season totals and leaders.
+
+## Put it on GitHub Pages (about 5 minutes)
+
+1. Sign in at github.com → **+** (top right) → **New repository**.
+2. Name it, for example `football-stats`. Choose **Public** (free GitHub Pages needs a public repo; see Privacy below). Click **Create repository**.
+3. On the new repo page click **uploading an existing file**, drag in `index.html`, `README.md` and `roster-template.csv`, then **Commit changes**.
+4. Go to **Settings → Pages**. Under *Build and deployment*, set Source to **Deploy from a branch**, Branch to **main** and folder to **/ (root)**, then **Save**.
+5. Wait 1–2 minutes and refresh. Your site will be at `https://YOUR-USERNAME.github.io/football-stats/`.
+6. Open it, name your program and 3 teams, and create your password.
+
+To update the app later, upload a new `index.html` to the repo. Your data isn't affected.
+
+## Privacy
+
+- The repo only holds the app's code. **No rosters, names or stats are ever uploaded to GitHub.**
+- All data is saved in your browser, encrypted with your password (AES-256). Without the password nobody can read it, even on your device.
+- There's no password reset. If you forget it, erase the data on the device and import a backup you know the password for.
+- The app locks itself after 20 minutes of no activity.
+
+## Using it on more than one device
+
+Data is stored per browser. To move it (for example to your phone for game day):
+1. **Settings → Export backup** on the device that has the data.
+2. Get the file to the other device (email it to yourself, AirDrop, etc.). It stays encrypted.
+3. Open the site there → set up any temporary password → **Settings → Import backup** → unlock with your real password.
+
+Export a backup regularly; clearing browser data deletes the app's data.
+
+## Features
+
+- **Dashboard:** each team's record, points for/against, last and next game, plus upcoming games and recent results across all teams.
+- **Roster:** upload a CSV (Number, First, Last, Position, Grade; a single "Name" column also works). Re-uploading updates players by jersey number. Edit any player inline.
+- **Games:** add games with date, time, opponent, home/away and location.
+- **Live scoring:** pick the quarter and tap +6 / +1 / +2 / +3 for either side, with Undo. You can also type quarter scores directly. Set status to Final to count it in the record.
+- **Copy score update:** one tap copies a text like `FINAL: Varsity 28, Tigers 14` with quarter scores, ready to text or post.
+- **Player stats:** Passing, Rushing, Receiving, Defense, and Special teams per game.
+- **Season stats:** totals, averages, leaders, and CSV export.

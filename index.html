@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Football Stats</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#16202c;--mute:#667385;--line:#dde3ea;--brand:#0f2a4a;--accent:#d9a521;--win:#1d7a46;--loss:#b3261e;--tie:#7a6a1d}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+button,input,select,textarea{font:inherit}
+header{background:var(--brand);color:#fff;position:sticky;top:0;z-index:5}
+.hwrap{max-width:1100px;margin:auto;padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.brand{font-weight:700;font-size:17px;margin-right:auto}
+nav a{color:#dfe7f1;text-decoration:none;padding:6px 10px;border-radius:6px;white-space:nowrap}
+nav a.on,nav a:hover{background:rgba(255,255,255,.14);color:#fff}
+nav{display:flex;gap:2px;flex-wrap:wrap;align-items:center}
+main{max-width:1100px;margin:auto;padding:16px 14px 60px}
+h1{font-size:22px;margin:4px 0 12px}h2{font-size:17px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.mute{color:var(--mute)}.small{font-size:13px}
+.btn{background:var(--brand);color:#fff;border:0;border-radius:7px;padding:8px 13px;cursor:pointer}
+.btn.alt{background:#e7ecf2;color:var(--ink)}.btn.warn{background:var(--loss)}.btn.gold{background:var(--accent);color:#1b1b1b}
+.btn:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+label{display:flex;flex-direction:column;font-size:13px;color:var(--mute);gap:3px}
+input,select,textarea{border:1px solid var(--line);border-radius:7px;padding:7px 9px;background:#fff;color:var(--ink)}
+table{border-collapse:collapse;width:100%}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:12px;text-transform:uppercase;color:var(--mute);font-weight:600}
+td.num,th.num{text-align:right}
+.tbl{overflow-x:auto}
+.tbl input{width:64px;padding:5px 6px;text-align:right}
+.tbl input.w{width:120px;text-align:left}
+#scorecard .tbl input{width:46px}
+tfoot td{font-weight:700;background:#f7f9fb}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tab{border:1px solid var(--line);background:#fff;border-radius:20px;padding:6px 14px;cursor:pointer;text-decoration:none;color:var(--ink)}
+.tab.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:12px;background:#e7ecf2}
+.W{background:#dff3e7;color:var(--win)}.L{background:#f9e0de;color:var(--loss)}.T{background:#f3edd5;color:var(--tie)}
+.live{background:#fde7c2;color:#8a5300}
+.glist a{display:flex;justify-content:space-between;gap:10px;padding:9px 4px;border-bottom:1px solid var(--line);text-decoration:none;color:var(--ink)}
+.glist a:hover{background:#f7f9fb}
+.big{font-size:34px;font-weight:800;line-height:1}
+.scorebox{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;text-align:center}
+.live-btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:8px}
+.live-btns button{min-width:52px;padding:10px 0}
+.qsel button{padding:6px 12px}
+.leaders{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.leader{border:1px solid var(--line);border-radius:8px;padding:10px}
+.leader b{font-size:22px;display:block}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#16202c;color:#fff;padding:8px 16px;border-radius:20px;opacity:0;transition:.25s;pointer-events:none;z-index:20}
+.toast.show{opacity:.92}
+.lock{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--brand)}
+.lock .card{width:100%;max-width:380px}
+.lock form{display:flex;flex-direction:column;gap:10px}
+.err{color:var(--loss);font-size:13px;min-height:18px}
+.danger{border-color:#f0c4c0}
+@media(max-width:600px){.big{font-size:28px}th,td{padding:5px 6px}}
+</style>
+</head>
+<body>
+<div id="lock" class="lock"></div>
+<div id="app" hidden>
+  <header><div class="hwrap"><div class="brand" id="brand">Football Stats</div><nav id="nav"></nav></div></header>
+  <main id="view"></main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ============ Config ============ */
+const VAULT = 'fbstats.vault.v1';
+const IDLE_LOCK_MIN = 20;
+const STATS = {
+  Passing:   [['pc','Comp'],['pa','Att'],['py','Yds'],['ptd','TD'],['pint','INT']],
+  Rushing:   [['ra','Car'],['ry','Yds'],['rtd','TD'],['fum','Fum']],
+  Receiving: [['rec','Rec'],['recy','Yds'],['rectd','TD']],
+  Defense:   [['tk','Tkl'],['tfl','TFL'],['sk','Sack'],['dint','INT'],['pd','PD'],['ff','FF'],['fr','FR'],['dtd','TD']],
+  Special:   [['pat','PAT'],['rettd','Ret TD'],['fg','FG']]
+};
+const ALLKEYS = Object.values(STATS).flat().map(s => s[0]);
+
+/* ============ Helpers ============ */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+const num = v => Number(v) || 0;
+const sum = a => (a || []).reduce((x, y) => x + num(y), 0);
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast.t); toast.t=setTimeout(()=>t.classList.remove('show'),1400); }
+function fmtDate(d){ if(!d) return 'TBD'; const x=new Date(d+'T00:00'); return isNaN(x)?d:x.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'}); }
+function fmtTime(t){ if(!t) return ''; const [h,m]=t.split(':').map(Number); return `${(h%12)||12}:${String(m).padStart(2,'0')} ${h<12?'AM':'PM'}`; }
+function download(name, text, type='text/plain'){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([text],{type})); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); }
+function b64(buf){ const u=new Uint8Array(buf); let s=''; for(let i=0;i<u.length;i+=0x8000) s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000)); return btoa(s); }
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const csvCell = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g,'""') + '"' : String(v);
+
+/* ============ Encrypted storage ============ */
+let KEY = null, SALT = null, DB = null;
+async function deriveKey(pw, salt){
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2', salt, iterations:250000, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+}
+async function encryptDB(){
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name:'AES-GCM', iv}, KEY, new TextEncoder().encode(JSON.stringify(DB)));
+  return {app:'football-stats', v:1, salt:b64(SALT), iv:b64(iv), ct:b64(ct)};
+}
+async function openVault(v, pw){
+  const salt = unb64(v.salt), key = await deriveKey(pw, salt);
+  const pt = await crypto.subtle.decrypt({name:'AES-GCM', iv:unb64(v.iv)}, key, unb64(v.ct));
+  return {key, salt, db: JSON.parse(new TextDecoder().decode(pt))};
+}
+let saveTimer = null;
+async function saveNow(){ clearTimeout(saveTimer); saveTimer=null; if(!KEY||!DB) return; localStorage.setItem(VAULT, JSON.stringify(await encryptDB())); }
+function save(){ clearTimeout(saveTimer); saveTimer = setTimeout(()=>saveNow().then(()=>toast('Saved')), 350); }
+window.addEventListener('beforeunload', () => { if(saveTimer) saveNow(); });
+
+/* ============ Data helpers ============ */
+const team = id => DB.teams.find(t => t.id === id);
+const game = id => DB.games.find(g => g.id === id);
+const sortGames = a => a.slice().sort((x,y)=>(x.date||'9999').localeCompare(y.date||'9999') || (x.time||'').localeCompare(y.time||''));
+const gamesFor = tid => sortGames(DB.games.filter(g => g.teamId === tid));
+const score = g => ({us:sum(g.us), them:sum(g.them)});
+function result(g){ if(g.status!=='final') return null; const s=score(g); return s.us>s.them?'W':s.us<s.them?'L':'T'; }
+function record(tid){
+  const r={W:0,L:0,T:0,pf:0,pa:0};
+  DB.games.filter(g=>g.teamId===tid && g.status==='final').forEach(g=>{ const s=score(g); r[result(g)]++; r.pf+=s.us; r.pa+=s.them; });
+  return r;
+}
+const recStr = r => `${r.W}-${r.L}${r.T?'-'+r.T:''}`;
+const sortedPlayers = t => t.players.slice().sort((a,b)=>num(a.num)-num(b.num) || (a.last||'').localeCompare(b.last||''));
+const pname = p => `${p.first||''} ${p.last||''}`.trim() || '(no name)';
+function seasonTotals(tid){
+  const tot = {};
+  DB.games.filter(g=>g.teamId===tid).forEach(g=>{
+    Object.entries(g.stats||{}).forEach(([pid,st])=>{
+      const t = tot[pid] ||= {gp:0};
+      if(Object.values(st).some(v=>num(v))) t.gp++;
+      for(const k in st) t[k]=(t[k]||0)+num(st[k]);
+    });
+  });
+  return tot;
+}
+function newGame(tid, f){ return {id:uid(), teamId:tid, date:f.date||'', time:f.time||'', opponent:f.opponent||'TBD', ha:f.ha||'Home', location:f.location||'', status:'scheduled', us:[0,0,0,0,0], them:[0,0,0,0,0], stats:{}, notes:'', log:[]}; }
+
+/* ============ Lock screen ============ */
+function showLock(){
+  $('#app').hidden = true; const L = $('#lock'); L.hidden = false;
+  const has = !!localStorage.getItem(VAULT);
+  L.innerHTML = has ? `
+    <div class="card"><h1>🏈 Football Stats</h1><p class="mute small">Enter your password to unlock.</p>
+    <form id="unlockF"><input type="password" id="pw" placeholder="Password" autocomplete="current-password" required autofocus>
+    <button class="btn" type="submit">Unlock</button><div class="err" id="err"></div></form>
+    <p class="small mute">Forgot it? Data can't be recovered without the password, but you can restore a backup file after resetting from Settings.</p></div>` : `
+    <div class="card"><h1>🏈 Set up Football Stats</h1>
+    <p class="mute small">Create a password. Your data is encrypted with it and stays on this device. There's no reset, so keep it safe.</p>
+    <form id="setupF">
+      <label>Program name<input id="prog" value="Football Program" required></label>
+      <label>Team 1<input class="tn" value="Varsity"></label>
+      <label>Team 2<input class="tn" value="Junior Varsity"></label>
+      <label>Team 3<input class="tn" value="Freshman"></label>
+      <label>Password<input type="password" id="pw" minlength="6" autocomplete="new-password" required></label>
+      <label>Confirm password<input type="password" id="pw2" minlength="6" autocomplete="new-password" required></label>
+      <button class="btn" type="submit">Create</button><div class="err" id="err"></div></form></div>`;
+  const uf = $('#unlockF'), sf = $('#setupF');
+  if(uf) uf.onsubmit = async e => { e.preventDefault(); $('#err').textContent='Unlocking…';
+    try{ const r = await openVault(JSON.parse(localStorage.getItem(VAULT)), $('#pw').value); KEY=r.key; SALT=r.salt; DB=migrate(r.db); startApp(); }
+    catch(_){ $('#err').textContent='Wrong password.'; } };
+  if(sf) sf.onsubmit = async e => { e.preventDefault();
+    if($('#pw').value !== $('#pw2').value){ $('#err').textContent='Passwords don\'t match.'; return; }
+    SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey($('#pw').value, SALT);
+    const names = [...document.querySelectorAll('.tn')].map(i=>i.value.trim()).filter(Boolean);
+    DB = migrate({program:$('#prog').value.trim(), season:String(new Date().getFullYear()), teams:names.map(n=>({id:uid(), name:n, players:[]})), games:[]});
+    await saveNow(); startApp(); };
+}
+function migrate(db){ db.teams ||= []; db.games ||= []; db.season ||= ''; db.program ||= 'Football Program';
+  db.games.forEach(g=>{ g.us ||= [0,0,0,0,0]; g.them ||= [0,0,0,0,0]; g.stats ||= {}; g.log ||= []; }); return db; }
+async function lockApp(){ await saveNow(); KEY=null; DB=null; SALT=null; $('#view').innerHTML=''; showLock(); }
+let idleT; function resetIdle(){ clearTimeout(idleT); if(KEY) idleT=setTimeout(()=>{ lockApp(); toast('Locked after inactivity'); }, IDLE_LOCK_MIN*60000); }
+['click','keydown','touchstart'].forEach(ev=>document.addEventListener(ev, resetIdle, {passive:true}));
+function startApp(){ $('#lock').hidden = true; $('#app').hidden = false; resetIdle(); if(!location.hash) location.hash = '#/'; render(); }
+
+/* ============ Router ============ */
+window.addEventListener('hashchange', ()=>{ if(DB) render(); });
+let ui = {group:'Passing', q:{}};
+function render(){
+  const parts = location.hash.replace(/^#\/?/,'').split('/');
+  $('#brand').textContent = `🏈 ${DB.program} ${DB.season}`;
+  $('#nav').innerHTML = `<a href="#/" class="${!parts[0]?'on':''}">Dashboard</a>` +
+    DB.teams.map(t=>`<a href="#/team/${t.id}/games" class="${(parts[1]===t.id||(parts[0]==='game'&&game(parts[1])?.teamId===t.id))?'on':''}">${esc(t.name)}</a>`).join('') +
+    `<a href="#/settings" class="${parts[0]==='settings'?'on':''}">Settings</a><a href="#" data-act="lock">🔒 Lock</a>`;
+  const v = $('#view');
+  if(parts[0]==='team' && team(parts[1])) v.innerHTML = viewTeam(team(parts[1]), parts[2]||'games');
+  else if(parts[0]==='game' && game(parts[1])) { v.innerHTML = viewGame(game(parts[1])); }
+  else if(parts[0]==='settings') v.innerHTML = viewSettings();
+  else v.innerHTML = viewDash();
+  window.scrollTo(0,0);
+}
+
+/* ============ Dashboard ============ */
+function gameLine(g, showTeam){
+  const s=score(g), r=result(g), t=team(g.teamId);
+  const badge = r ? `<span class="pill ${r}">${r} ${s.us}-${s.them}</span>` : g.status==='live' ? `<span class="pill live">LIVE ${s.us}-${s.them}</span>` : `<span class="pill">${esc(fmtTime(g.time)||'Scheduled')}</span>`;
+  return `<a href="#/game/${g.id}"><span><b>${g.ha==='Away'?'@':'vs'} ${esc(g.opponent)}</b>${showTeam?` <span class="mute small">· ${esc(t?.name)}</span>`:''}<br><span class="mute small">${fmtDate(g.date)}${g.location?' · '+esc(g.location):''}</span></span>${badge}</a>`;
+}
+function viewDash(){
+  const today = new Date().toISOString().slice(0,10);
+  const upcoming = sortGames(DB.games.filter(g=>g.status!=='final' && (!g.date || g.date>=today) || g.status==='live')).slice(0,8);
+  const recent = sortGames(DB.games.filter(g=>g.status==='final')).reverse().slice(0,8);
+  return `<h1>Dashboard</h1><div class="grid">` + DB.teams.map(t=>{
+    const r=record(t.id), gs=gamesFor(t.id), next=gs.find(g=>g.status!=='final'), last=gs.filter(g=>g.status==='final').pop();
+    return `<div class="card"><h2><a href="#/team/${t.id}/games" style="color:inherit">${esc(t.name)}</a></h2>
+      <div class="big">${recStr(r)}</div><div class="mute small">PF ${r.pf} · PA ${r.pa} · ${t.players.length} players</div>
+      <div class="glist" style="margin-top:8px">${last?gameLine(last):''}${next?gameLine(next):'<p class="mute small">No upcoming games.</p>'}</div></div>`;
+  }).join('') + `</div><div class="grid">
+    <div class="card"><h2>Upcoming</h2><div class="glist">${upcoming.map(g=>gameLine(g,true)).join('')||'<p class="mute">Nothing scheduled.</p>'}</div></div>
+    <div class="card"><h2>Recent results</h2><div class="glist">${recent.map(g=>gameLine(g,true)).join('')||'<p class="mute">No final scores yet.</p>'}</div></div></div>`;
+}
+
+/* ============ Team ============ */
+function viewTeam(t, tab){
+  const r = record(t.id);
+  const tabs = ['games','roster','stats'].map(x=>`<a class="tab ${tab===x?'on':''}" href="#/team/${t.id}/${x}">${x==='stats'?'Season stats':x[0].toUpperCase()+x.slice(1)}</a>`).join('');
+  let body = tab==='roster' ? viewRoster(t) : tab==='stats' ? viewSeason(t) : viewGames(t);
+  return `<h1>${esc(t.name)} <span class="mute" style="font-weight:400">${recStr(r)}</span></h1><div class="tabs">${tabs}</div>${body}`;
+}
+function viewGames(t){
+  return `<div class="card"><h2>Add game</h2><form class="row" data-form="addGame" data-tid="${t.id}">
+    <label>Date<input type="date" name="date"></label><label>Time<input type="time" name="time"></label>
+    <label>Opponent<input name="opponent" required></label>
+    <label>Home/Away<select name="ha"><option>Home</option><option>Away</option><option>Neutral</option></select></label>
+    <label>Location<input name="location"></label><button class="btn">Add</button></form></div>
+    <div class="card"><h2>Schedule &amp; results</h2><div class="glist">${gamesFor(t.id).map(g=>gameLine(g)).join('')||'<p class="mute">No games yet.</p>'}</div></div>`;
+}
+function viewRoster(t){
+  const ps = sortedPlayers(t);
+  return `<div class="card"><h2>Upload roster (CSV)</h2>
+    <p class="small mute">Columns: Number, First, Last, Position, Grade. A single "Name" column also works. Players with a matching jersey number are updated; new ones are added.</p>
+    <div class="row"><input type="file" accept=".csv,text/csv" id="csvFile"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="csvReplace"> Replace whole roster</label>
+    <button class="btn" data-act="importCsv" data-tid="${t.id}">Upload</button><button class="btn alt" data-act="csvTemplate">Download template</button>
+    <button class="btn alt" data-act="exportRoster" data-tid="${t.id}">Export roster</button></div></div>
+    <div class="card"><h2>Roster (${ps.length})</h2>
+    <form class="row" data-form="addPlayer" data-tid="${t.id}" style="margin-bottom:10px">
+      <label>#<input name="num" style="width:60px" inputmode="numeric"></label><label>First<input name="first" required></label><label>Last<input name="last"></label>
+      <label>Pos<input name="pos" style="width:80px"></label><label>Grade<input name="grade" style="width:70px"></label><button class="btn">Add player</button></form>
+    <div class="tbl"><table><thead><tr><th>#</th><th>First</th><th>Last</th><th>Pos</th><th>Grade</th><th></th></tr></thead><tbody>
+    ${ps.map(p=>`<tr>${['num','first','last','pos','grade'].map(f=>`<td><input class="${f==='num'?'':'w'}" style="${f==='pos'||f==='grade'?'width:80px':''}" data-edit="player" data-tid="${t.id}" data-pid="${p.id}" data-f="${f}" value="${esc(p[f])}"></td>`).join('')}
+      <td><button class="btn alt" data-act="delPlayer" data-tid="${t.id}" data-pid="${p.id}" title="Remove">✕</button></td></tr>`).join('')}
+    </tbody></table></div>${ps.length?'':'<p class="mute">No players yet. Upload a CSV or add players above.</p>'}</div>`;
+}
+const derived = {
+  Passing: [['Pct', s=>s.pa?(100*num(s.pc)/s.pa).toFixed(1):'–']],
+  Rushing: [['Avg', s=>s.ra?(num(s.ry)/s.ra).toFixed(1):'–']],
+  Receiving: [['Avg', s=>s.rec?(num(s.recy)/s.rec).toFixed(1):'–']],
+  Defense: [], Special: []
+};
+const sortKey = {Passing:'py', Rushing:'ry', Receiving:'recy', Defense:'tk', Special:'pat'};
+function viewSeason(t){
+  const tot = seasonTotals(t.id), G = ui.group;
+  const lead = (k,label) => { let best=null; t.players.forEach(p=>{ const v=num(tot[p.id]?.[k]); if(v>0&&(!best||v>best.v)) best={p,v}; });
+    return `<div class="leader"><span class="mute small">${label}</span><b>${best?best.v:'–'}</b><span class="small">${best?'#'+esc(best.p.num)+' '+esc(pname(best.p)):''}</span></div>`; };
+  const tdLead = (()=>{ let best=null; t.players.forEach(p=>{ const s=tot[p.id]||{}; const v=num(s.rtd)+num(s.rectd)+num(s.dtd)+num(s.rettd); if(v>0&&(!best||v>best.v)) best={p,v}; });
+    return `<div class="leader"><span class="mute small">Total TDs</span><b>${best?best.v:'–'}</b><span class="small">${best?'#'+esc(best.p.num)+' '+esc(pname(best.p)):''}</span></div>`; })();
+  const cols = STATS[G], dv = derived[G];
+  const rows = t.players.filter(p=>cols.some(([k])=>num(tot[p.id]?.[k]))).sort((a,b)=>num(tot[b.id][sortKey[G]])-num(tot[a.id][sortKey[G]]));
+  return `<div class="card"><h2>Leaders</h2><div class="leaders">${lead('py','Passing yds')}${lead('ry','Rushing yds')}${lead('recy','Receiving yds')}${lead('tk','Tackles')}${lead('sk','Sacks')}${lead('dint','Interceptions')}${tdLead}</div></div>
+    <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px"><div class="tabs" style="margin:0">${Object.keys(STATS).map(g=>`<button class="tab ${g===G?'on':''}" data-act="group" data-g="${g}">${g}</button>`).join('')}</div>
+    <button class="btn alt" data-act="exportSeason" data-tid="${t.id}">Export CSV</button></div>
+    <div class="tbl"><table><thead><tr><th>#</th><th>Player</th><th class="num">GP</th>${cols.map(c=>`<th class="num">${c[1]}</th>`).join('')}${dv.map(d=>`<th class="num">${d[0]}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map(p=>{const s=tot[p.id]; return `<tr><td>${esc(p.num)}</td><td>${esc(pname(p))}</td><td class="num">${s.gp}</td>${cols.map(([k])=>`<td class="num">${num(s[k])}</td>`).join('')}${dv.map(d=>`<td class="num">${d[1](s)}</td>`).join('')}</tr>`;}).join('')}
+    </tbody></table></div>${rows.length?'':'<p class="mute">No '+G.toLowerCase()+' stats yet.</p>'}</div>`;
+}
+
+/* ============ Game ============ */
+function viewGame(g){
+  const t = team(g.teamId);
+  return `<p><a href="#/team/${t.id}/games">← ${esc(t.name)} schedule</a></p>
+  <div class="card" id="scorecard">${scoreCard(g)}</div>
+  <div class="card"><h2>Game details</h2><div class="row">
+    ${[['date','Date','date'],['time','Time','time'],['opponent','Opponent','text'],['location','Location','text']].map(([f,l,ty])=>`<label>${l}<input type="${ty}" data-edit="game" data-f="${f}" value="${esc(g[f])}"></label>`).join('')}
+    <label>Home/Away<select data-edit="game" data-f="ha">${['Home','Away','Neutral'].map(o=>`<option ${g.ha===o?'selected':''}>${o}</option>`).join('')}</select></label></div>
+    <label style="margin-top:8px">Notes<textarea data-edit="game" data-f="notes" rows="2">${esc(g.notes)}</textarea></label></div>
+  <div class="card"><h2>Player stats</h2><div class="tabs">${Object.keys(STATS).map(x=>`<button class="tab ${x===ui.group?'on':''}" data-act="group" data-g="${x}">${x}</button>`).join('')}</div>
+    <div id="statsarea">${statTable(g)}</div></div>
+  <div class="card danger"><button class="btn warn" data-act="delGame">Delete game</button></div>`;
+}
+function scoreCard(g){
+  const t=team(g.teamId), s=score(g), q=ui.q[g.id] ?? Math.max(0, lastQ(g)), r=result(g);
+  const qs=['Q1','Q2','Q3','Q4','OT'];
+  const side=(who,label)=>`<div><div class="small mute">${esc(label)}</div><div class="big" id="tot-${who}">${s[who]}</div>
+    <div class="live-btns">${[6,1,2,3].map(p=>`<button class="btn ${p===6?'gold':'alt'}" data-act="pts" data-side="${who}" data-p="${p}">+${p}</button>`).join('')}</div></div>`;
+  return `<div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <span class="mute">${fmtDate(g.date)} ${fmtTime(g.time)} · ${g.ha==='Away'?'Away':g.ha==='Neutral'?'Neutral':'Home'}${g.location?' · '+esc(g.location):''}</span>
+      <span>${r?`<span class="pill ${r}">${r}</span> `:''}<select data-edit="game" data-f="status">${['scheduled','live','final'].map(o=>`<option value="${o}" ${g.status===o?'selected':''}>${o[0].toUpperCase()+o.slice(1)}</option>`).join('')}</select></span></div>
+    <div class="scorebox">${side('us',t.name)}<div class="mute">vs</div>${side('them',g.opponent)}</div>
+    <div class="row qsel" style="justify-content:center;margin:12px 0"><span class="small mute">Scoring in:</span>${qs.map((x,i)=>`<button class="btn ${i===q?'':'alt'}" data-act="q" data-q="${i}">${x}</button>`).join('')}
+      <button class="btn alt" data-act="undo" ${g.log.length?'':'disabled'}>↶ Undo</button></div>
+    <div class="tbl"><table><thead><tr><th>Team</th>${qs.map(x=>`<th class="num">${x}</th>`).join('')}<th class="num">Final</th></tr></thead><tbody>
+      ${['us','them'].map(w=>`<tr><td>${esc(w==='us'?t.name:g.opponent)}</td>${g[w].map((v,i)=>`<td class="num"><input type="number" inputmode="numeric" data-edit="q" data-side="${w}" data-i="${i}" value="${num(v)}"></td>`).join('')}<td class="num"><b>${s[w]}</b></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="btn" data-act="copyScore">📋 Copy score update</button><span class="small mute">Ready to text or post.</span></div>`;
+}
+function lastQ(g){ for(let i=4;i>=0;i--) if(num(g.us[i])||num(g.them[i])) return i; return 0; }
+function statTable(g){
+  const t=team(g.teamId), cols=STATS[ui.group], ps=sortedPlayers(t);
+  if(!ps.length) return `<p class="mute">Add players to the <a href="#/team/${t.id}/roster">roster</a> first.</p>`;
+  return `<div class="tbl"><table><thead><tr><th>#</th><th>Player</th>${cols.map(c=>`<th class="num">${c[1]}</th>`).join('')}</tr></thead><tbody>
+    ${ps.map(p=>`<tr><td>${esc(p.num)}</td><td>${esc(pname(p))}</td>${cols.map(([k])=>`<td class="num"><input type="number" inputmode="numeric" data-edit="stat" data-pid="${p.id}" data-k="${k}" value="${num(g.stats[p.id]?.[k])||''}" placeholder="0"></td>`).join('')}</tr>`).join('')}
+    </tbody><tfoot id="statfoot">${statFoot(g)}</tfoot></table></div>`;
+}
+function statFoot(g){ const cols=STATS[ui.group]; return `<tr><td></td><td>Team total</td>${cols.map(([k])=>`<td class="num">${Object.values(g.stats).reduce((a,s)=>a+num(s[k]),0)}</td>`).join('')}</tr>`; }
+function scoreText(g){
+  const t=team(g.teamId), s=score(g), qs=['Q1','Q2','Q3','Q4','OT'];
+  const head = g.status==='final' ? 'FINAL' : g.status==='live' ? `${qs[ui.q[g.id] ?? lastQ(g)]} UPDATE` : 'SCORE';
+  const lines = qs.map((x,i)=>(num(g.us[i])||num(g.them[i])||i<4)?`${x}: ${num(g.us[i])}-${num(g.them[i])}`:null).filter(Boolean).join(' | ');
+  return `${head}: ${t.name} ${s.us}, ${g.opponent} ${s.them}\n${lines}`;
+}
+
+/* ============ Settings ============ */
+function viewSettings(){
+  return `<h1>Settings</h1>
+  <div class="card"><h2>Program</h2><div class="row"><label>Program name<input data-edit="db" data-f="program" value="${esc(DB.program)}"></label>
+    <label>Season<input data-edit="db" data-f="season" value="${esc(DB.season)}" style="width:100px"></label></div></div>
+  <div class="card"><h2>Teams</h2>${DB.teams.map(t=>`<div class="row" style="margin-bottom:6px"><input data-edit="team" data-tid="${t.id}" value="${esc(t.name)}">
+    <button class="btn alt" data-act="delTeam" data-tid="${t.id}">Delete</button></div>`).join('')}
+    <button class="btn alt" data-act="addTeam">+ Add team</button></div>
+  <div class="card"><h2>Backup</h2><p class="small mute">Data lives only in this browser, encrypted. Export a backup regularly, and use it to move data to your phone or another computer. The backup stays encrypted with your password.</p>
+    <div class="row"><button class="btn" data-act="exportBackup">⬇ Export backup</button>
+    <label class="btn alt" style="flex-direction:row;color:var(--ink)">⬆ Import backup<input type="file" accept=".json" id="importFile" hidden></label></div></div>
+  <div class="card"><h2>Password</h2><form class="row" data-form="changePw">
+    <label>New password<input type="password" name="p1" minlength="6" required autocomplete="new-password"></label>
+    <label>Confirm<input type="password" name="p2" minlength="6" required autocomplete="new-password"></label><button class="btn">Change password</button></form></div>
+  <div class="card danger"><h2>Danger zone</h2><button class="btn warn" data-act="wipe">Erase all data on this device</button></div>`;
+}
+
+/* ============ CSV ============ */
+function parseCSV(text){
+  const rows=[]; let row=[], f='', q=false;
+  for(let i=0;i<text.length;i++){ const c=text[i];
+    if(q){ if(c==='"'){ if(text[i+1]==='"'){f+='"';i++;} else q=false; } else f+=c; }
+    else if(c==='"') q=true; else if(c===','){ row.push(f); f=''; }
+    else if(c==='\n'||c==='\r'){ if(c==='\r'&&text[i+1]==='\n') i++; row.push(f); rows.push(row); row=[]; f=''; }
+    else f+=c; }
+  if(f!==''||row.length){ row.push(f); rows.push(row); }
+  return rows.map(r=>r.map(x=>x.trim())).filter(r=>r.some(Boolean));
+}
+function rosterFromCSV(text){
+  const rows = parseCSV(text.replace(/^﻿/,'')); if(!rows.length) return [];
+  const norm = h => h.toLowerCase().replace(/#/g,'number').replace(/[^a-z]/g,'');
+  const alias = {num:['number','no','num','jersey','jerseynumber','jerseyno'], first:['first','firstname','fname'], last:['last','lastname','lname','surname'],
+    name:['name','playername','fullname','player'], pos:['pos','position','positions'], grade:['grade','gr','age','year','class','yr']};
+  const hdr = rows[0].map(norm), map = {};
+  for(const k in alias){ const i = hdr.findIndex(h=>alias[k].includes(h)); if(i>=0) map[k]=i; }
+  let data = rows;
+  if(Object.keys(map).length && (map.num!==undefined||map.first!==undefined||map.name!==undefined||map.last!==undefined)) data = rows.slice(1);
+  else Object.assign(map,{num:0,first:1,last:2,pos:3,grade:4});
+  return data.map(r=>{ const g=k=>map[k]!==undefined?(r[map[k]]||''):''; let first=g('first'), last=g('last');
+    if(!first && !last && g('name')){ const n=g('name'); if(n.includes(',')){ [last,first]=n.split(',').map(s=>s.trim()); } else { const sp=n.split(/\s+/); first=sp.shift(); last=sp.join(' '); } }
+    return {num:g('num').replace(/^#/,''), first, last, pos:g('pos'), grade:g('grade')}; }).filter(p=>p.first||p.last);
+}
+
+/* ============ Events ============ */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if(!b || !DB) return;
+  const a = b.dataset.act, gid = location.hash.split('/')[2], g = game(gid);
+  if(a==='lock'){ e.preventDefault(); return lockApp(); }
+  if(a==='group'){ ui.group=b.dataset.g; if(g){ $('#statsarea').innerHTML=statTable(g); document.querySelectorAll('[data-act=group]').forEach(x=>x.classList.toggle('on',x.dataset.g===ui.group)); } else render(); return; }
+  if(a==='q'){ ui.q[g.id]=+b.dataset.q; $('#scorecard').innerHTML=scoreCard(g); return; }
+  if(a==='pts'){ const q = ui.q[g.id] ?? lastQ(g), side=b.dataset.side, p=+b.dataset.p;
+    g[side][q]=num(g[side][q])+p; g.log.push({side,q,p}); if(g.log.length>60) g.log.shift();
+    if(g.status==='scheduled') g.status='live'; ui.q[g.id]=q; $('#scorecard').innerHTML=scoreCard(g); save(); return; }
+  if(a==='undo'){ const l=g.log.pop(); if(l){ g[l.side][l.q]=num(g[l.side][l.q])-l.p; $('#scorecard').innerHTML=scoreCard(g); save(); } return; }
+  if(a==='copyScore'){ const txt=scoreText(g); try{ await navigator.clipboard.writeText(txt); toast('Score copied'); }catch(_){ window.prompt('Copy this:', txt); } return; }
+  if(a==='delGame'){ if(confirm('Delete this game and all its stats?')){ const tid=g.teamId; DB.games=DB.games.filter(x=>x!==g); save(); location.hash=`#/team/${tid}/games`; } return; }
+  if(a==='delPlayer'){ const t=team(b.dataset.tid), p=t.players.find(x=>x.id===b.dataset.pid);
+    if(confirm(`Remove ${pname(p)}? Their game stats are kept but hidden.`)){ t.players=t.players.filter(x=>x!==p); save(); render(); } return; }
+  if(a==='csvTemplate') return download('roster-template.csv','Number,First,Last,Position,Grade\n1,John,Smith,QB,8\n22,Marcus,Lee,RB,7\n','text/csv');
+  if(a==='importCsv'){ const f=$('#csvFile').files[0]; if(!f) return toast('Choose a CSV file first');
+    const list=rosterFromCSV(await f.text()), t=team(b.dataset.tid); if(!list.length) return toast('No players found in that file');
+    if($('#csvReplace').checked){ if(!confirm(`Replace all ${t.players.length} players with ${list.length} from the file?`)) return; t.players=[]; }
+    let add=0, upd=0;
+    list.forEach(p=>{ const ex = p.num && t.players.find(x=>String(x.num)===String(p.num));
+      if(ex){ Object.assign(ex, Object.fromEntries(Object.entries(p).filter(([,v])=>v))); upd++; } else { t.players.push({id:uid(),...p}); add++; } });
+    save(); render(); toast(`${add} added, ${upd} updated`); return; }
+  if(a==='exportRoster'){ const t=team(b.dataset.tid);
+    return download(`${t.name}-roster.csv`, 'Number,First,Last,Position,Grade\n'+sortedPlayers(t).map(p=>[p.num,p.first,p.last,p.pos,p.grade].map(csvCell).join(',')).join('\n'),'text/csv'); }
+  if(a==='exportSeason'){ const t=team(b.dataset.tid), tot=seasonTotals(t.id), all=Object.values(STATS).flat();
+    const lines=['Number,Player,GP,'+Object.entries(STATS).flatMap(([G,c])=>c.map(x=>`${G} ${x[1]}`)).join(',')];
+    sortedPlayers(t).forEach(p=>{ const s=tot[p.id]; if(s) lines.push([p.num,pname(p),s.gp,...all.map(([k])=>num(s[k]))].map(csvCell).join(',')); });
+    return download(`${t.name}-${DB.season}-stats.csv`, lines.join('\n'), 'text/csv'); }
+  if(a==='addTeam'){ DB.teams.push({id:uid(),name:'New Team',players:[]}); save(); render(); return; }
+  if(a==='delTeam'){ const t=team(b.dataset.tid); if(confirm(`Delete ${t.name}, its roster, and all its games? This can't be undone.`)){ DB.teams=DB.teams.filter(x=>x!==t); DB.games=DB.games.filter(x=>x.teamId!==t.id); save(); render(); } return; }
+  if(a==='exportBackup'){ await saveNow(); return download(`football-stats-backup-${new Date().toISOString().slice(0,10)}.json`, localStorage.getItem(VAULT), 'application/json'); }
+  if(a==='wipe'){ if(confirm('Erase ALL data on this device? Export a backup first if you need it.') && confirm('Are you sure?')){ clearTimeout(saveTimer); localStorage.removeItem(VAULT); KEY=null; DB=null; location.hash=''; showLock(); } return; }
+});
+
+document.addEventListener('change', async e => {
+  const el = e.target; if(!DB) return;
+  if(el.id==='importFile'){ const f=el.files[0]; if(!f) return;
+    try{ const v=JSON.parse(await f.text()); if(!v.salt||!v.iv||!v.ct) throw 0;
+      if(!confirm('Replace the data on this device with this backup? You\'ll unlock it with the password it was saved with.')) return;
+      clearTimeout(saveTimer); localStorage.setItem(VAULT, JSON.stringify(v)); KEY=null; DB=null; showLock(); }
+    catch(_){ toast('That isn\'t a valid backup file'); } return; }
+  const kind = el.dataset.edit; if(!kind) return;
+  const gid = location.hash.split('/')[2], g = game(gid);
+  if(kind==='player'){ const p=team(el.dataset.tid).players.find(x=>x.id===el.dataset.pid); p[el.dataset.f]=el.value.trim(); save(); }
+  else if(kind==='game'){ g[el.dataset.f]=el.value; save(); if(['status','date','time','location','ha','opponent'].includes(el.dataset.f)) $('#scorecard').innerHTML=scoreCard(g); }
+  else if(kind==='q'){ g[el.dataset.side][+el.dataset.i]=num(el.value); save(); $('#scorecard').innerHTML=scoreCard(g); }
+  else if(kind==='stat'){ const st=g.stats[el.dataset.pid] ||= {}; const v=el.value===''?0:Number(el.value);
+    if(v) st[el.dataset.k]=v; else delete st[el.dataset.k]; if(!Object.keys(st).length) delete g.stats[el.dataset.pid];
+    $('#statfoot').innerHTML=statFoot(g); save(); }
+  else if(kind==='team'){ team(el.dataset.tid).name=el.value.trim()||'Team'; save(); render(); }
+  else if(kind==='db'){ DB[el.dataset.f]=el.value.trim(); save(); render(); }
+});
+
+document.addEventListener('submit', async e => {
+  const f = e.target, kind = f.dataset.form; if(!kind || !DB) return; e.preventDefault();
+  const d = Object.fromEntries(new FormData(f));
+  if(kind==='addGame'){ const g=newGame(f.dataset.tid, d); DB.games.push(g); save(); location.hash=`#/game/${g.id}`; }
+  else if(kind==='addPlayer'){ team(f.dataset.tid).players.push({id:uid(), num:d.num.trim(), first:d.first.trim(), last:d.last.trim(), pos:d.pos.trim(), grade:d.grade.trim()}); save(); render(); setTimeout(()=>document.querySelector('[data-form=addPlayer] [name=num]')?.focus(),0); }
+  else if(kind==='changePw'){ if(d.p1!==d.p2) return toast('Passwords don\'t match');
+    SALT=crypto.getRandomValues(new Uint8Array(16)); KEY=await deriveKey(d.p1, SALT); await saveNow(); f.reset(); toast('Password changed'); }
+});
+
+if(!window.crypto?.subtle){ document.body.innerHTML='<p style="padding:20px">This app needs a secure (https) connection. Open it from your GitHub Pages address.</p>'; }
+else showLock();
+</script>
+</body>
+</html>
