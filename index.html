@@ -89,7 +89,7 @@ const STATS = {
   Rushing:   [['ra','Car'],['ry','Yds'],['rtd','TD'],['fum','Fum']],
   Receiving: [['rec','Rec'],['recy','Yds'],['rectd','TD']],
   Defense:   [['tk','Tkl'],['tfl','TFL'],['sk','Sack'],['dint','INT'],['pd','PD'],['ff','FF'],['fr','FR'],['dtd','TD']],
-  Special:   [['pat','PAT'],['rettd','Ret TD'],['fg','FG']]
+  Special:   [['pat','PAT'],['c2','2-PT'],['rettd','Ret TD'],['fg','FG']]
 };
 const ALLKEYS = Object.values(STATS).flat().map(s => s[0]);
 
@@ -340,7 +340,7 @@ const derived = {
   Receiving: [['Avg', s=>s.rec?(num(s.recy)/s.rec).toFixed(1):'–']],
   Defense: [], Special: []
 };
-const sortKey = {Passing:'py', Rushing:'ry', Receiving:'recy', Defense:'tk', Special:'pat'};
+const sortKey = {Passing:'py', Rushing:'ry', Receiving:'recy', Defense:'tk', Special:'c2'};
 function viewSeason(t){
   const tot = seasonTotals(t.id), G = ui.group;
   const lead = (k,label) => { let best=null; t.players.forEach(p=>{ const v=num(tot[p.id]?.[k]); if(v>0&&(!best||v>best.v)) best={p,v}; });
@@ -365,6 +365,7 @@ const PLAYS = {
   inc:  {label:'Pass ✗', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
   intt: {label:'INT thrown', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
   pat:  {label:'PAT', grp:'Offense', slots:[{k:'kp',label:'Scored/kicked by',opt:true}], pts:true},
+  two:  {label:'2-pt conv', grp:'Offense', slots:[{k:'sc',label:'Scored by (runner or receiver)'},{k:'tp',label:'Thrown by (if a pass)',opt:true}], flag:'No good'},
   fg:   {label:'Field goal', grp:'Offense', slots:[{k:'kp',label:'Kicker'}]},
   tkl:  {label:'Tackle', grp:'Defense', slots:[{k:'tk',label:'Tackler(s) — tap all who made it',multi:true}], flag:'For loss'},
   sack: {label:'Sack', grp:'Defense', slots:[{k:'tk',label:'Sacked by'}]},
@@ -387,6 +388,7 @@ function buildPlay(P){
     case 'inc':  add(s.qb,'pa'); break;
     case 'intt': add(s.qb,'pa'); add(s.qb,'pint'); break;
     case 'pat':  add(s.kp,'pat'); pts=P.pts; break;
+    case 'two':  if(!P.flag){ add(s.sc,'c2'); pts=2; } break;
     case 'fg':   add(s.kp,'fg'); pts=3; break;
     case 'tkl':  (s.tk||[]).forEach(id=>{ add(id,'tk'); if(P.flag) add(id,'tfl'); }); break;
     case 'sack': add(s.tk,'sk'); add(s.tk,'tk'); add(s.tk,'tfl'); break;
@@ -397,9 +399,11 @@ function buildPlay(P){
     case 'saf':  add(s.tk,'tk'); pts=2; break;
   }
   const T=PLAYS[P.type], who=T.slots.map(sl=>[].concat(s[sl.k]||[]).map(shortP).join(', ')).filter(Boolean);
+  if(P.type==='two') who.reverse();
   let desc = T.label + (who.length?' · '+who.join(' → '):'');
   if(T.yds) desc += ` · ${y} yd${Math.abs(y)===1?'':'s'}`;
   if(P.type==='pat') desc += ` (${P.pts} pt)`;
+  if(P.type==='two' && !P.flag) desc += ' · Good';
   if(P.td) desc += ' · TD'; if(P.flag) desc += ' · '+T.flag;
   return {delta:d, pts, desc};
 }
