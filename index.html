@@ -132,7 +132,12 @@ function save(){ if(DB) DB.updatedAt = Date.now(); clearTimeout(saveTimer); save
 const GH = 'https://api.github.com', DEFAULT_REPO = 'mikem-dotcom/football-stats-data', DATA_PATH = 'data.json';
 const sync = {sha:null, state:'off', msg:'', busy:false, again:false, timer:null};
 const ghHeaders = tok => ({'Authorization':'Bearer '+tok, 'Accept':'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28'});
-function ghError(status){ return new Error(status===401?'GitHub token is invalid or expired':status===403?'Token doesn\'t have write access to that repo':status===404?'Repo not found (check the name and token access)':'GitHub error '+status); }
+function ghError(status){ return new Error(status===401?'GitHub says the token is invalid or expired (401). Copy it again — it should start with github_pat_ — or make a new one.'
+  : status===403?'GitHub says this token isn\'t allowed (403). In the token settings set Repository permissions → Contents → Read and write.'
+  : status===404?'GitHub can\'t see that repo with this token (404). Edit the token → Repository access → Only select repositories → add football-stats-data. Also check the repo name is mikem-dotcom/football-stats-data.'
+  : 'GitHub error '+status); }
+const cleanRepo = r => r.trim().replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/$/,'').replace(/\s/g,'');
+const cleanTok = t => t.replace(/\s/g,'');
 async function ghGet(cfg){
   let r; try{ r = await fetch(`${GH}/repos/${cfg.repo}/contents/${cfg.path||DATA_PATH}`, {headers:ghHeaders(cfg.token), cache:'no-store'}); }catch(_){ throw new Error('Offline'); }
   if(r.status===404){ const rr = await fetch(`${GH}/repos/${cfg.repo}`, {headers:ghHeaders(cfg.token), cache:'no-store'}); if(rr.ok) return null; throw ghError(rr.status); }
@@ -215,16 +220,16 @@ function showLock(mode){
   if(mode==='restore'){
     L.innerHTML = `<div class="card"><h1>☁ Restore from cloud</h1>
       <p class="mute small">Loads your data from your private GitHub repo.${has?' <b>This replaces the data saved on this device.</b>':''}</p>
-      <form id="restoreF"><label>Private repo<input id="rrepo" value="${esc(localStorage.getItem('fbstats.repo')||DEFAULT_REPO)}" required></label>
-      <label>GitHub access token<input type="password" id="rtok" autocomplete="off" required></label>
+      <form id="restoreF"><label>Private repo<input id="rrepo" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(localStorage.getItem('fbstats.repo')||DEFAULT_REPO)}" required></label>
+      <label>GitHub access token<input type="password" id="rtok" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
       <label>App password<input type="password" id="rpw" autocomplete="current-password" required></label>
       <button class="btn" type="submit">Restore</button><div class="err" id="err"></div></form>
       <p class="small"><a href="#" id="toBack">← Back</a></p></div>`;
     $('#toBack').onclick = e => { e.preventDefault(); showLock(); };
     $('#restoreF').onsubmit = async e => { e.preventDefault(); $('#err').textContent='Connecting…';
-      const cfg = {repo:$('#rrepo').value.trim().replace(/^https:\/\/github.com\//,'').replace(/\/$/,''), path:DATA_PATH, token:$('#rtok').value.trim()};
+      const cfg = {repo:cleanRepo($('#rrepo').value), path:DATA_PATH, token:cleanTok($('#rtok').value)};
       try{
-        const rem = await ghGet(cfg); if(!rem) throw new Error('No saved data in that repo yet. Set up the app and connect sync in Settings first.');
+        const rem = await ghGet(cfg); if(!rem) throw new Error('Token and repo work ✓ — but nothing has been synced yet. On the device where you created your teams, go to Settings → Cloud sync → Connect first. Then come back here.');
         let r; try{ r = await openVault(rem.vault, $('#rpw').value); }catch(_){ throw new Error('Wrong app password for the cloud data.'); }
         KEY=r.key; SALT=r.salt; DB=migrate(r.db); DB.sync=cfg; sync.sha=rem.sha;
         localStorage.setItem('fbstats.repo', cfg.repo); await saveNow(); setSync('ok','Restored from cloud'); startApp(); toast('Restored from cloud');
@@ -556,8 +561,8 @@ function viewSettings(){
     <div class="row"><button class="btn" data-act="syncNow">Sync now</button><button class="btn alt" data-act="disconnectSync">Disconnect</button></div>
     <p class="small mute">On another device: open the app → <b>Restore from cloud</b> → enter this repo, your token, and your app password.</p>` : `
     <p class="small mute">Saves your data, encrypted with your password, to a private GitHub repo so it's the same on your phone and computer.</p>
-    <form class="row" data-form="connectSync"><label>Private repo<input name="repo" value="${esc(DEFAULT_REPO)}" required style="width:260px"></label>
-      <label>GitHub access token<input name="token" type="password" autocomplete="off" required style="width:260px"></label><button class="btn">Connect</button></form>
+    <form class="row" data-form="connectSync"><label>Private repo<input name="repo" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(DEFAULT_REPO)}" required style="width:260px"></label>
+      <label>GitHub access token<input name="token" type="password" autocomplete="off" required style="width:260px"></label><button class="btn">Connect</button></form><div class="err" id="syncErr" style="margin-top:6px"></div>
     <details class="small" style="margin-top:10px"><summary>How to get a token</summary><ol>
       <li>On GitHub: profile picture → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b> → <b>Generate new token</b>.</li>
       <li>Name it "Football stats", set an expiration (1 year is fine).</li>
@@ -695,18 +700,20 @@ document.addEventListener('submit', async e => {
   else if(kind==='changePw'){ if(d.p1!==d.p2) return toast('Passwords don\'t match');
     SALT=crypto.getRandomValues(new Uint8Array(16)); KEY=await deriveKey(d.p1, SALT); DB.updatedAt=Date.now(); await saveNow(); f.reset(); toast('Password changed'); if(DB.sync) syncNow(); }
   else if(kind==='connectSync'){
-    const cfg = {repo:d.repo.trim().replace(/^https:\/\/github.com\//,'').replace(/\/$/,''), path:DATA_PATH, token:d.token.trim()};
-    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Connecting…';
+    const cfg = {repo:cleanRepo(d.repo), path:DATA_PATH, token:cleanTok(d.token)};
+    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Connecting…'; $('#syncErr').textContent='';
     try{
       const meta = await fetch(`${GH}/repos/${cfg.repo}`, {headers:ghHeaders(cfg.token), cache:'no-store'});
       if(!meta.ok) throw ghError(meta.status);
-      if(!(await meta.json()).private && !confirm('That repo is PUBLIC. Your data is still encrypted, but a private repo is strongly recommended. Continue anyway?')) throw new Error('Cancelled');
+      const mj = await meta.json();
+      if(mj.permissions && !mj.permissions.push) throw new Error('This token can read the repo but not save to it. In the token settings set Contents → Read and write.');
+      if(!mj.private && !confirm('That repo is PUBLIC. Your data is still encrypted, but a private repo is strongly recommended. Continue anyway?')) throw new Error('Cancelled');
       const rem = await ghGet(cfg);
       if(rem && !confirm('That repo already has saved app data.\n\nOK = overwrite it with the data on this device.\nCancel = keep the cloud data (then Lock and use "Restore from cloud").')) throw new Error('Cancelled');
       DB.sync = cfg; DB.updatedAt = Date.now(); localStorage.setItem('fbstats.repo', cfg.repo); await saveNow();
       sync.sha = await ghPut(cfg, await encryptDB(), rem?.sha);
       setSync('ok', 'Connected ' + new Date().toLocaleTimeString()); toast('Cloud sync connected'); render();
-    }catch(err){ if(err.message!=='Cancelled') toast(err.message); btn.disabled=false; btn.textContent='Connect'; }
+    }catch(err){ if(err.message!=='Cancelled') $('#syncErr').textContent = err.message; btn.disabled=false; btn.textContent='Connect'; }
   }
 });
 
