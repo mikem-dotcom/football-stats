@@ -88,8 +88,8 @@ const STATS = {
   Passing:   [['pc','Comp'],['pa','Att'],['py','Yds'],['ptd','TD'],['pint','INT']],
   Rushing:   [['ra','Car'],['ry','Yds'],['rtd','TD'],['fum','Fum'],['fuml','Lost']],
   Receiving: [['rec','Rec'],['recy','Yds'],['rectd','TD']],
-  Defense:   [['tk','Tkl'],['tfl','TFL'],['sk','Sack'],['dint','INT'],['pd','PD'],['ff','FF'],['fr','FR'],['dtd','TD']],
-  Special:   [['pat','PAT'],['c2','2-PT'],['rettd','Ret TD'],['fg','FG']]
+  Defense:   [['tk','Solo'],['ast','Ast'],['tfl','TFL'],['sk','Sack'],['dint','INT'],['pd','PD'],['ff','FF'],['fr','FR'],['dtd','TD']],
+  Special:   [['pat','PAT'],['c2','2-PT'],['rettd','Ret TD'],['fg','FG'],['pen','Pen'],['peny','Pen Yds']]
 };
 const ALLKEYS = Object.values(STATS).flat().map(s => s[0]);
 
@@ -259,7 +259,7 @@ function showLock(mode){
     DB = migrate({program:$('#prog').value.trim(), season:String(new Date().getFullYear()), teams:names.map(n=>({id:uid(), name:n, players:[]})), games:[]});
     await saveNow(); startApp(); };
 }
-function migrate(db){ db.teams ||= []; db.games ||= []; db.season ||= ''; db.program ||= 'Football Program';
+function migrate(db){ db.teams ||= []; db.teams.forEach(t=>{ t.units ||= {off:[],def:[],st:[]}; t.mpr ||= 0; }); db.games ||= []; db.season ||= ''; db.program ||= 'Football Program';
   db.games.forEach(g=>{ g.us ||= [0,0,0,0,0]; g.them ||= [0,0,0,0,0]; g.stats ||= {}; g.log ||= []; g.plays ||= []; }); return db; }
 async function lockApp(){ await saveNow(); if(DB?.sync && sync.state!=='ok' && sync.state!=='err') await syncNow(); clearTimeout(sync.timer); sync.sha=null; setSync('off'); KEY=null; DB=null; SALT=null; $('#view').innerHTML=''; showLock(); }
 let idleT; function resetIdle(){ clearTimeout(idleT); if(KEY) idleT=setTimeout(()=>{ lockApp(); toast('Locked after inactivity'); }, IDLE_LOCK_MIN*60000); }
@@ -268,7 +268,7 @@ function startApp(){ $('#lock').hidden = true; $('#app').hidden = false; resetId
 
 /* ============ Router ============ */
 window.addEventListener('hashchange', ()=>{ if(DB) render(); });
-let ui = {group:'Passing', q:{}};
+let ui = {group:'Passing', q:{}, unit:'off'};
 function render(){
   const parts = location.hash.replace(/^#\/?/,'').split('/');
   $('#brand').textContent = `🏈 ${DB.program} ${DB.season}`;
@@ -278,6 +278,7 @@ function render(){
   const v = $('#view');
   if(parts[0]==='team' && team(parts[1])) v.innerHTML = viewTeam(team(parts[1]), parts[2]||'games');
   else if(parts[0]==='game' && game(parts[1])) { v.innerHTML = viewGame(game(parts[1])); }
+  else if(parts[0]==='player' && team(parts[1])?.players.find(p=>p.id===parts[2])) v.innerHTML = viewPlayer(team(parts[1]), team(parts[1]).players.find(p=>p.id===parts[2]));
   else if(parts[0]==='settings') v.innerHTML = viewSettings();
   else v.innerHTML = viewDash();
   window.scrollTo(0,0);
@@ -331,53 +332,82 @@ function viewRoster(t){
       <label>Pos<input name="pos" style="width:80px"></label><label>Grade<input name="grade" style="width:70px"></label><button class="btn">Add player</button></form>
     <div class="tbl"><table><thead><tr><th>#</th><th>First</th><th>Last</th><th>Pos</th><th>Grade</th><th></th></tr></thead><tbody>
     ${ps.map(p=>`<tr>${['num','first','last','pos','grade'].map(f=>`<td><input class="${f==='num'?'':'w'}" style="${f==='pos'||f==='grade'?'width:80px':''}" data-edit="player" data-tid="${t.id}" data-pid="${p.id}" data-f="${f}" value="${esc(p[f])}"></td>`).join('')}
-      <td><button class="btn alt" data-act="delPlayer" data-tid="${t.id}" data-pid="${p.id}" title="Remove">✕</button></td></tr>`).join('')}
+      <td><a class="btn alt" href="#/player/${t.id}/${p.id}" title="Player page" style="text-decoration:none">📊</a> <button class="btn alt" data-act="delPlayer" data-tid="${t.id}" data-pid="${p.id}" title="Remove">✕</button></td></tr>`).join('')}
     </tbody></table></div>${ps.length?'':'<p class="mute">No players yet. Upload a CSV or add players above.</p>'}</div>`;
 }
 const derived = {
   Passing: [['Pct', s=>s.pa?(100*num(s.pc)/s.pa).toFixed(1):'–']],
   Rushing: [['Avg', s=>s.ra?(num(s.ry)/s.ra).toFixed(1):'–']],
   Receiving: [['Avg', s=>s.rec?(num(s.recy)/s.rec).toFixed(1):'–']],
-  Defense: [], Special: []
+  Defense: [['Tot', s=>num(s.tk)+num(s.ast)]], Special: []
 };
-const sortKey = {Passing:'py', Rushing:'ry', Receiving:'recy', Defense:'tk', Special:'c2'};
+const sortVal = {Passing:s=>num(s.py), Rushing:s=>num(s.ry), Receiving:s=>num(s.recy), Defense:s=>num(s.tk)+num(s.ast), Special:s=>num(s.pat)+num(s.c2)+num(s.fg)+num(s.rettd)+num(s.pen)};
 function viewSeason(t){
   const tot = seasonTotals(t.id), G = ui.group;
-  const lead = (k,label) => { let best=null; t.players.forEach(p=>{ const v=num(tot[p.id]?.[k]); if(v>0&&(!best||v>best.v)) best={p,v}; });
-    return `<div class="leader"><span class="mute small">${label}</span><b>${best?best.v:'–'}</b><span class="small">${best?'#'+esc(best.p.num)+' '+esc(pname(best.p)):''}</span></div>`; };
-  const tdLead = (()=>{ let best=null; t.players.forEach(p=>{ const s=tot[p.id]||{}; const v=num(s.rtd)+num(s.rectd)+num(s.dtd)+num(s.rettd); if(v>0&&(!best||v>best.v)) best={p,v}; });
-    return `<div class="leader"><span class="mute small">Total TDs</span><b>${best?best.v:'–'}</b><span class="small">${best?'#'+esc(best.p.num)+' '+esc(pname(best.p)):''}</span></div>`; })();
+  const leadF = (label, fn) => { let best=null; t.players.forEach(p=>{ const v=fn(tot[p.id]||{}); if(v>0&&(!best||v>best.v)) best={p,v}; });
+    return `<div class="leader"><span class="mute small">${label}</span><b>${best?best.v:'–'}</b><span class="small">${best?`<a href="#/player/${t.id}/${best.p.id}">#${esc(best.p.num)} ${esc(pname(best.p))}</a>`:''}</span></div>`; };
+  const lead = (k,label) => leadF(label, s=>num(s[k]));
+  const tdLead = leadF('Total TDs', s=>num(s.rtd)+num(s.rectd)+num(s.dtd)+num(s.rettd));
   const cols = STATS[G], dv = derived[G];
-  const rows = t.players.filter(p=>cols.some(([k])=>num(tot[p.id]?.[k]))).sort((a,b)=>num(tot[b.id][sortKey[G]])-num(tot[a.id][sortKey[G]]));
-  return `<div class="card"><h2>Leaders</h2><div class="leaders">${lead('py','Passing yds')}${lead('ry','Rushing yds')}${lead('recy','Receiving yds')}${lead('tk','Tackles')}${lead('sk','Sacks')}${lead('dint','Interceptions')}${tdLead}</div></div>
+  const rows = t.players.filter(p=>cols.some(([k])=>num(tot[p.id]?.[k]))).sort((a,b)=>sortVal[G](tot[b.id])-sortVal[G](tot[a.id]));
+  return `<div class="card"><h2>Leaders</h2><div class="leaders">${lead('py','Passing yds')}${lead('ry','Rushing yds')}${lead('recy','Receiving yds')}${leadF('Tackles (solo+ast)', s=>num(s.tk)+num(s.ast))}${lead('sk','Sacks')}${lead('dint','Interceptions')}${tdLead}</div></div>
     <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px"><div class="tabs" style="margin:0">${Object.keys(STATS).map(g=>`<button class="tab ${g===G?'on':''}" data-act="group" data-g="${g}">${g}</button>`).join('')}</div>
     <button class="btn alt" data-act="exportSeason" data-tid="${t.id}">Export CSV</button></div>
     <div class="tbl"><table><thead><tr><th>#</th><th>Player</th><th class="num">GP</th>${cols.map(c=>`<th class="num">${c[1]}</th>`).join('')}${dv.map(d=>`<th class="num">${d[0]}</th>`).join('')}</tr></thead><tbody>
-    ${rows.map(p=>{const s=tot[p.id]; return `<tr><td>${esc(p.num)}</td><td>${esc(pname(p))}</td><td class="num">${s.gp}</td>${cols.map(([k])=>`<td class="num">${num(s[k])}</td>`).join('')}${dv.map(d=>`<td class="num">${d[1](s)}</td>`).join('')}</tr>`;}).join('')}
+    ${rows.map(p=>{const s=tot[p.id]; return `<tr><td>${esc(p.num)}</td><td><a href="#/player/${t.id}/${p.id}">${esc(pname(p))}</a></td><td class="num">${s.gp}</td>${cols.map(([k])=>`<td class="num">${num(s[k])}</td>`).join('')}${dv.map(d=>`<td class="num">${d[1](s)}</td>`).join('')}</tr>`;}).join('')}
     </tbody></table></div>${rows.length?'':'<p class="mute">No '+G.toLowerCase()+' stats yet.</p>'}</div>`;
+}
+
+/* ============ Player page ============ */
+function viewPlayer(t, p){
+  const games = gamesFor(t.id), tot = seasonTotals(t.id)[p.id] || {gp:0};
+  const per = games.map(g=>({g, s:g.stats[p.id]||{}, c:playCounts(g)[p.id]})).filter(x=>Object.keys(x.s).length || x.c);
+  const gl = g => `<a href="#/game/${g.id}">${fmtDate(g.date)} ${g.ha==='Away'?'@':'vs'} ${esc(g.opponent)}</a>${result(g)?` <span class="pill ${result(g)}">${result(g)} ${score(g).us}-${score(g).them}</span>`:''}`;
+  const snaps = per.reduce((a,x)=>{ if(x.c){ a.off+=x.c.off; a.def+=x.c.def; a.st+=x.c.st; a.tot+=x.c.tot; } return a; }, {off:0,def:0,st:0,tot:0});
+  const groups = Object.entries(STATS).filter(([,cols])=>cols.some(([k])=>num(tot[k]))).map(([G,cols])=>{
+    const dv = derived[G], rows = per.filter(x=>cols.some(([k])=>num(x.s[k])));
+    return `<div class="card"><h2>${G}</h2><div class="tbl"><table><thead><tr><th>Game</th>${cols.map(c=>`<th class="num">${c[1]}</th>`).join('')}${dv.map(d=>`<th class="num">${d[0]}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(x=>`<tr><td>${gl(x.g)}</td>${cols.map(([k])=>`<td class="num">${num(x.s[k])}</td>`).join('')}${dv.map(d=>`<td class="num">${d[1](x.s)}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tfoot><tr><td>Season</td>${cols.map(([k])=>`<td class="num">${num(tot[k])}</td>`).join('')}${dv.map(d=>`<td class="num">${d[1](tot)}</td>`).join('')}</tr></tfoot></table></div></div>`; }).join('');
+  const snapRows = per.filter(x=>x.c);
+  return `<p><a href="#/team/${t.id}/roster">← ${esc(t.name)} roster</a></p>
+    <h1>#${esc(p.num)} ${esc(pname(p))} <span class="mute" style="font-weight:400;font-size:16px">${[p.pos,p.grade?'Grade '+p.grade:''].filter(Boolean).map(esc).join(' · ')}</span></h1>
+    <div class="leaders card"><div class="leader"><span class="mute small">Games with stats/plays</span><b>${per.length}</b></div>
+      <div class="leader"><span class="mute small">Total plays</span><b>${snaps.tot}</b><span class="small">Off ${snaps.off} · Def ${snaps.def} · ST ${snaps.st}</span></div>
+      <div class="leader"><span class="mute small">Total TDs</span><b>${num(tot.rtd)+num(tot.rectd)+num(tot.dtd)+num(tot.rettd)}</b></div>
+      <div class="leader"><span class="mute small">Tackles</span><b>${num(tot.tk)+num(tot.ast)}</b><span class="small">${num(tot.tk)} solo · ${num(tot.ast)} ast</span></div></div>
+    ${groups || '<div class="card"><p class="mute">No stats yet.</p></div>'}
+    ${snapRows.length?`<div class="card"><h2>Plays by game</h2><div class="tbl"><table><thead><tr><th>Game</th><th class="num">Off</th><th class="num">Def</th><th class="num">ST</th><th class="num">Total</th></tr></thead><tbody>
+      ${snapRows.map(x=>`<tr><td>${gl(x.g)}</td><td class="num">${x.c.off}</td><td class="num">${x.c.def}</td><td class="num">${x.c.st}</td><td class="num"><b>${x.c.tot}</b></td></tr>`).join('')}</tbody></table></div></div>`:''}`;
 }
 
 /* ============ Game ============ */
 /* ============ Play-by-play ============ */
 const PLAYS = {
-  run:  {label:'Run', grp:'Offense', slots:[{k:'car',label:'Ball carrier'}], yds:true, td:true, flag:'Fumble lost'},
-  comp: {label:'Pass ✓', grp:'Offense', slots:[{k:'qb',label:'Passer'},{k:'rcv',label:'Receiver'}], yds:true, td:true, flag:'Fumble lost'},
-  inc:  {label:'Pass ✗', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
-  ofum: {label:'Fumble', grp:'Offense', slots:[{k:'fb',label:'Fumbled by'},{k:'rb',label:'Recovered by (if we kept it)',opt:true}], flag:'Lost to defense'},
-  intt: {label:'INT thrown', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
-  pat:  {label:'PAT', grp:'Offense', slots:[{k:'kp',label:'Scored/kicked by',opt:true}], pts:true},
-  two:  {label:'2-pt conv', grp:'Offense', slots:[{k:'sc',label:'Scored by (runner or receiver)'},{k:'tp',label:'Thrown by (if a pass)',opt:true}], flag:'No good'},
-  fg:   {label:'Field goal', grp:'Offense', slots:[{k:'kp',label:'Kicker'}]},
-  tkl:  {label:'Tackle', grp:'Defense', slots:[{k:'tk',label:'Tackler(s) — tap all who made it',multi:true}], flag:'For loss'},
-  sack: {label:'Sack', grp:'Defense', slots:[{k:'tk',label:'Sacked by'}]},
-  int:  {label:'Interception', grp:'Defense', slots:[{k:'tk',label:'Intercepted by'}], td:true},
-  fum:  {label:'Forced fumble', grp:'Defense', slots:[{k:'ff',label:'Forced by',opt:true},{k:'fr',label:'Recovered by',opt:true}], td:true},
-  pd:   {label:'Pass defended', grp:'Defense', slots:[{k:'tk',label:'Defended by'}]},
-  ret:  {label:'Return TD', grp:'Special', slots:[{k:'tk',label:'Returner'}]},
-  saf:  {label:'Safety', grp:'Special', slots:[{k:'tk',label:'Tackler',opt:true}]}
+  run:  {label:'Run', grp:'Offense', unit:'off', slots:[{k:'car',label:'Ball carrier'}], yds:true, td:true, flag:'Fumble lost'},
+  comp: {unit:'off', label:'Pass ✓', grp:'Offense', slots:[{k:'qb',label:'Passer'},{k:'rcv',label:'Receiver'}], yds:true, td:true, flag:'Fumble lost'},
+  inc:  {unit:'off', label:'Pass ✗', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
+  ofum: {unit:'off', label:'Fumble', grp:'Offense', slots:[{k:'fb',label:'Fumbled by'},{k:'rb',label:'Recovered by (if we kept it)',opt:true}], flag:'Lost to defense'},
+  intt: {unit:'off', label:'INT thrown', grp:'Offense', slots:[{k:'qb',label:'Passer'}]},
+  pat:  {unit:'st', label:'PAT', grp:'Offense', slots:[{k:'kp',label:'Scored/kicked by',opt:true}], pts:true},
+  two:  {unit:'off', label:'2-pt conv', grp:'Offense', slots:[{k:'sc',label:'Scored by (runner or receiver)'},{k:'tp',label:'Thrown by (if a pass)',opt:true}], flag:'No good'},
+  fg:   {unit:'st', label:'Field goal', grp:'Offense', slots:[{k:'kp',label:'Kicker'}]},
+  tkl:  {unit:'def', label:'Tackle', grp:'Defense', slots:[{k:'tk',label:'Tackler(s) — tap all who made it',multi:true}], flag:'For loss'},
+  sack: {unit:'def', label:'Sack', grp:'Defense', slots:[{k:'tk',label:'Sacked by'}]},
+  int:  {unit:'def', label:'Interception', grp:'Defense', slots:[{k:'tk',label:'Intercepted by'}], td:true},
+  fum:  {unit:'def', label:'Forced fumble', grp:'Defense', slots:[{k:'ff',label:'Forced by',opt:true},{k:'fr',label:'Recovered by',opt:true}], td:true},
+  pd:   {unit:'def', label:'Pass defended', grp:'Defense', slots:[{k:'tk',label:'Defended by'}]},
+  ret:  {unit:'st', label:'Return TD', grp:'Special', slots:[{k:'tk',label:'Returner'}]},
+  saf:  {unit:'def', label:'Safety', grp:'Special', slots:[{k:'tk',label:'Tackler',opt:true}]},
+  penu: {label:'Our penalty', grp:'Penalty', slots:[{k:'pp',label:'Flagged player',opt:true}], yds:true, noneg:true, kinds:true},
+  pent: {label:'Their penalty', grp:'Penalty', slots:[], yds:true, noneg:true, kinds:true}
 };
+const PEN_KINDS = ['False start','Offsides','Encroachment','Holding','Pass interference','Personal foul','Unnecessary roughness','Facemask','Clipping','Block in the back','Illegal motion','Illegal formation','Delay of game','Unsportsmanlike','Too many players','Other'];
+const UNAME = {off:'Offense', def:'Defense', st:'Special teams'};
+function ensureUnits(g){ const t=team(g.teamId); t.units ||= {off:[],def:[],st:[]}; if(!g.units) g.units = JSON.parse(JSON.stringify(t.units)); return g.units; }
+function playCounts(g){ const c={}; (g.plays||[]).forEach(pl=>{ if(!pl.unit) return; (pl.on||[]).forEach(pid=>{ const o=c[pid] ||= {off:0,def:0,st:0,tot:0}; o[pl.unit]++; o.tot++; }); }); return c; }
 const QN = ['Q1','Q2','Q3','Q4','OT'];
-function freshPlay(type, keep){ return {type, sel: keep||{}, yds:'', neg:false, td:false, flag:false, pts:ui.play?.pts||1, gid:ui.play?.gid}; }
+function freshPlay(type, keep){ return {type, sel: keep||{}, yds:'', neg:false, td:false, flag:false, kind:'', pts:ui.play?.pts||1, gid:ui.play?.gid}; }
 ui.play = freshPlay('run');
 const shortP = pid => { for(const t of DB.teams){ const p=t.players.find(x=>x.id===pid); if(p) return `#${p.num} ${p.last||p.first}`; } return '(removed)'; };
 function buildPlay(P){
@@ -392,22 +422,27 @@ function buildPlay(P){
     case 'pat':  add(s.kp,'pat'); pts=P.pts; break;
     case 'two':  if(!P.flag){ add(s.sc,'c2'); pts=2; } break;
     case 'fg':   add(s.kp,'fg'); pts=3; break;
-    case 'tkl':  (s.tk||[]).forEach(id=>{ add(id,'tk'); if(P.flag) add(id,'tfl'); }); break;
+    case 'tkl':  { const a=s.tk||[]; if(a.length===1){ add(a[0],'tk'); if(P.flag) add(a[0],'tfl'); } else a.forEach(id=>{ add(id,'ast'); if(P.flag) add(id,'tfl',0.5); }); } break;
     case 'sack': add(s.tk,'sk'); add(s.tk,'tk'); add(s.tk,'tfl'); break;
     case 'int':  add(s.tk,'dint'); if(P.td){ add(s.tk,'dtd'); pts=6; } break;
     case 'fum':  add(s.ff,'ff'); add(s.fr,'fr'); if(P.td){ add(s.fr,'dtd'); pts=6; } break;
     case 'pd':   add(s.tk,'pd'); break;
     case 'ret':  add(s.tk,'rettd'); pts=6; break;
     case 'saf':  add(s.tk,'tk'); pts=2; break;
+    case 'penu': add(s.pp,'pen'); add(s.pp,'peny',y); break;
+    case 'pent': break;
   }
   const T=PLAYS[P.type], who=T.slots.map(sl=>[].concat(s[sl.k]||[]).map(shortP).join(', ')).filter(Boolean);
   if(P.type==='two') who.reverse();
   let desc = T.label + (who.length?' · '+who.join(' → '):'');
   if(T.yds) desc += ` · ${y} yd${Math.abs(y)===1?'':'s'}`;
+  if(T.kinds && P.kind) desc += ' · ' + P.kind;
   if(P.type==='pat') desc += ` (${P.pts} pt)`;
   if(P.type==='two' && !P.flag) desc += ' · Good';
   if(P.td) desc += ' · TD'; if(P.flag) desc += ' · '+T.flag;
-  return {delta:d, pts, desc};
+  if(P.type==='tkl' && (s.tk||[]).length>1) desc += ' (assisted)';
+  const pen = P.type==='penu' ? {side:'us', yds:y} : P.type==='pent' ? {side:'them', yds:y} : null;
+  return {delta:d, pts, desc, pen};
 }
 function applyDelta(g, delta, sign){
   for(const pid in delta){ const st = g.stats[pid] ||= {};
@@ -423,19 +458,42 @@ function playPad(g){
       return `<button class="chip ${on?'on':''}" data-act="pick" data-slot="${sl.k}" data-pid="${p.id}" title="${esc(pname(p))}">${esc(p.num||'?')}<small>${esc((p.last||p.first||'').slice(0,8))}</small></button>`; }).join('')}</div>`;
   const recent = g.plays.slice().reverse();
   return `<div class="row" style="justify-content:space-between"><h2 style="margin:0">Log a play</h2><span class="pill">${QN[q]} — change quarter above</span></div>
-    <div style="margin-top:8px">${grp('Offense')}${grp('Defense')}${grp('Special')}</div>
+    <div style="margin-top:8px">${grp('Offense')}${grp('Defense')}${grp('Special')}${grp('Penalty')}</div>
     ${T.slots.map(chips).join('')}
     <div class="row" style="margin-top:12px;align-items:center">
-      ${T.yds?`<button class="btn ${P.neg?'warn':'alt'}" data-act="pneg" title="Loss of yards">${P.neg?'−':'+'}</button><input id="pyds" inputmode="numeric" pattern="[0-9]*" placeholder="Yards" value="${esc(P.yds)}" style="width:90px;font-size:18px">`:''}
+      ${T.kinds?`<select id="pkind"><option value="">Penalty type…</option>${PEN_KINDS.map(k=>`<option ${P.kind===k?'selected':''}>${k}</option>`).join('')}</select>`:''}
+      ${T.yds&&!T.noneg?`<button class="btn ${P.neg?'warn':'alt'}" data-act="pneg" title="Loss of yards">${P.neg?'−':'+'}</button>`:''}${T.yds?`<input id="pyds" inputmode="numeric" pattern="[0-9]*" placeholder="${T.noneg?'Pen yds':'Yards'}" value="${esc(P.yds)}" style="width:90px;font-size:18px">`:''}
       ${T.td?`<button class="btn ${P.td?'gold':'alt'}" data-act="ptog" data-f="td">TD +6</button>`:''}
       ${T.flag?`<button class="btn ${P.flag?'warn':'alt'}" data-act="ptog" data-f="flag">${T.flag}</button>`:''}
       ${T.pts?[1,2].map(n=>`<button class="btn ${P.pts===n?'gold':'alt'}" data-act="ppts" data-n="${n}">+${n}</button>`).join(''):''}
-      <button class="btn" data-act="logPlay" style="margin-left:auto;padding:12px 22px;font-size:16px">✓ Log play</button></div>
-    <div style="margin-top:14px"><div class="small mute">Plays this game (${g.plays.length})</div>
+      <span style="margin-left:auto;display:flex;gap:6px"><button class="btn alt" data-act="undoPlay" ${g.plays.length?'':'disabled'} title="Undo last play">↶ Undo</button>
+      <button class="btn" data-act="logPlay" style="padding:12px 22px;font-size:16px">✓ Log play</button></span></div>
+    <div class="row" style="margin-top:10px;align-items:center"><span class="small mute">Play with no stat (counts snaps):</span>
+      ${['off','def','st'].map(u=>`<button class="btn alt" data-act="snap" data-u="${u}">+ ${u==='st'?'ST':UNAME[u].slice(0,3)} play</button>`).join('')}</div>
+    <div style="margin-top:14px"><div class="small mute">Plays this game (${g.plays.length})${penLine(g)}</div>
     <div class="plays">${recent.map((p,i)=>`<div class="play ${i>=8?'more':''}"><span><b>${QN[p.q]}</b> ${esc(p.desc)}${p.pts?` <span class="pill W">+${p.pts}</span>`:''}</span><button class="btn alt" data-act="delPlay" data-id="${p.id}" title="Delete play">✕</button></div>`).join('') || '<p class="mute small">No plays yet.</p>'}
     ${recent.length>8?`<button class="btn alt" data-act="morePlays" style="margin-top:6px">Show all ${recent.length}</button>`:''}</div></div>`;
 }
-function refreshGame(g){ $('#scorecard').innerHTML=scoreCard(g); $('#playpad').innerHTML=playPad(g); $('#statsarea').innerHTML=statTable(g); }
+function penLine(g){ const t={us:[0,0],them:[0,0]}; g.plays.forEach(p=>{ if(p.pen){ t[p.pen.side][0]++; t[p.pen.side][1]+=p.pen.yds; } });
+  return (t.us[0]||t.them[0]) ? ` · Penalties: us ${t.us[0]}–${t.us[1]} yds, them ${t.them[0]}–${t.them[1]} yds` : ''; }
+function lineupCard(g){
+  const t=team(g.teamId), U=ensureUnits(g), u=ui.unit, ps=sortedPlayers(t), c=playCounts(g), min=num(t.mpr);
+  if(!ps.length) return '<h2>On the field &amp; play counts</h2><p class="mute">Add players to the roster first.</p>';
+  const rows = ps.map(p=>({p, o:c[p.id]||{off:0,def:0,st:0,tot:0}})).sort((a,b)=>a.o.tot-b.o.tot || num(a.p.num)-num(b.p.num));
+  const short = min ? rows.filter(r=>r.o.tot<min).length : 0;
+  return `<div class="row" style="justify-content:space-between"><h2 style="margin:0">On the field &amp; play counts</h2>${min?`<span class="pill ${short?'L':'W'}">${short?short+' below '+min+' plays':'All at '+min+'+ plays'}</span>`:''}</div>
+    <div class="tabs" style="margin-top:10px">${['off','def','st'].map(x=>`<button class="tab ${x===u?'on':''}" data-act="unit" data-u="${x}">${UNAME[x]} (${U[x].length})</button>`).join('')}</div>
+    <p class="small mute" style="margin:0 0 6px">Tap players in/out of the ${UNAME[u].toLowerCase()} lineup. Every ${UNAME[u].toLowerCase()} play counts for them, plus anyone credited with a stat.${U[u].length>11?' <b style="color:var(--loss)">More than 11 selected.</b>':''}</p>
+    <div class="chips">${ps.map(p=>`<button class="chip ${U[u].includes(p.id)?'on':''}" data-act="lineup" data-pid="${p.id}">${esc(p.num||'?')}<small>${esc((p.last||p.first||'').slice(0,8))}</small></button>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><button class="btn alt" data-act="unitSave">Save as team default</button><button class="btn alt" data-act="unitLoad">Load team default</button><button class="btn alt" data-act="unitClear">Clear</button>
+      <label style="margin-left:auto;flex-direction:row;align-items:center;gap:6px">Min plays per player<input type="number" inputmode="numeric" data-edit="mpr" data-tid="${t.id}" value="${min||''}" placeholder="off" style="width:70px"></label></div>
+    <div class="tbl" style="margin-top:10px"><table><thead><tr><th>#</th><th>Player</th><th class="num">Off</th><th class="num">Def</th><th class="num">ST</th><th class="num">Total</th></tr></thead><tbody>
+    ${rows.map(({p,o})=>`<tr style="${min&&o.tot<min?'background:#fdf0ee':''}"><td>${esc(p.num)}</td><td><a href="#/player/${t.id}/${p.id}">${esc(pname(p))}</a></td><td class="num">${o.off}</td><td class="num">${o.def}</td><td class="num">${o.st}</td><td class="num"><b style="${min&&o.tot<min?'color:var(--loss)':''}">${o.tot}</b>${min&&o.tot<min?` <span class="small">(${min-o.tot} short)</span>`:''}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+function refreshGame(g){ $('#scorecard').innerHTML=scoreCard(g); $('#playpad').innerHTML=playPad(g); $('#lineup').innerHTML=lineupCard(g); $('#statsarea').innerHTML=statTable(g); }
+function logPlayRecord(g, rec){ g.plays.push(rec); if(g.status==='scheduled') g.status='live'; ui.q[g.id]=rec.q; refreshGame(g); save(); }
+function reversePlay(g, pl){ applyDelta(g, pl.delta||{}, -1); if(pl.pts) g.us[pl.q]=num(g.us[pl.q])-pl.pts; g.plays=g.plays.filter(x=>x!==pl); refreshGame(g); save(); }
 
 function viewGame(g){
   const t = team(g.teamId);
@@ -443,6 +501,7 @@ function viewGame(g){
   return `<p><a href="#/team/${t.id}/games">← ${esc(t.name)} schedule</a></p>
   <div class="card" id="scorecard">${scoreCard(g)}</div>
   <div class="card" id="playpad">${playPad(g)}</div>
+  <div class="card" id="lineup">${lineupCard(g)}</div>
   <div class="card"><h2>Game details</h2><div class="row">
     ${[['date','Date','date'],['time','Time','time'],['opponent','Opponent','text'],['location','Location','text']].map(([f,l,ty])=>`<label>${l}<input type="${ty}" data-edit="game" data-f="${f}" value="${esc(g[f])}"></label>`).join('')}
     <label>Home/Away<select data-edit="game" data-f="ha">${['Home','Away','Neutral'].map(o=>`<option ${g.ha===o?'selected':''}>${o}</option>`).join('')}</select></label></div>
@@ -559,14 +618,22 @@ document.addEventListener('click', async e => {
     const missing=T.slots.find(sl=>!sl.opt && !(sl.multi ? (P.sel[sl.k]||[]).length : P.sel[sl.k]));
     if(missing) return toast('Pick: '+missing.label.split(' —')[0]);
     if(T.yds && P.yds==='') return toast('Enter yards (0 is OK)');
-    const q = ui.q[g.id] ?? lastQ(g), built = buildPlay(P);
+    const q = ui.q[g.id] ?? lastQ(g), built = buildPlay(P), U = ensureUnits(g);
     applyDelta(g, built.delta, 1); if(built.pts) g.us[q]=num(g.us[q])+built.pts;
-    g.plays.push({id:uid(), q, type:P.type, desc:built.desc, delta:built.delta, pts:built.pts, at:Date.now()});
-    if(g.status==='scheduled') g.status='live'; ui.q[g.id]=q;
-    const gidk=P.gid; ui.play=freshPlay(P.type, P.sel.qb?{qb:P.sel.qb}:{}); ui.play.gid=gidk;
-    refreshGame(g); save(); toast(built.pts?`Logged · +${built.pts}`:'Play logged'); return; }
-  if(a==='delPlay'){ const pl=g.plays.find(x=>x.id===b.dataset.id); if(!pl || !confirm('Delete this play? Its stats and points are removed.')) return;
-    applyDelta(g, pl.delta, -1); if(pl.pts) g.us[pl.q]=num(g.us[pl.q])-pl.pts; g.plays=g.plays.filter(x=>x!==pl); refreshGame(g); save(); return; }
+    const involved = [...Object.keys(built.delta), ...Object.values(P.sel).flat().filter(Boolean)];
+    const on = T.unit ? [...new Set([...U[T.unit], ...involved])] : [];
+    const gidk=P.gid; ui.play=freshPlay(P.type, P.sel.qb?{qb:P.sel.qb}:{}); ui.play.gid=gidk; ui.play.kind='';
+    logPlayRecord(g, {id:uid(), q, type:P.type, unit:T.unit||null, on, desc:built.desc, delta:built.delta, pts:built.pts, pen:built.pen, at:Date.now()});
+    toast(built.pts?`Logged · +${built.pts}`:'Play logged'); return; }
+  if(a==='snap'){ const u=b.dataset.u, U=ensureUnits(g); if(!U[u].length){ ui.unit=u; $('#lineup').innerHTML=lineupCard(g); $('#lineup').scrollIntoView({behavior:'smooth'}); return toast(`Set the ${UNAME[u].toLowerCase()} lineup first`); }
+    const q = ui.q[g.id] ?? lastQ(g); logPlayRecord(g, {id:uid(), q, type:'snap', unit:u, on:[...U[u]], desc:`${UNAME[u]} play (no stat)`, delta:{}, pts:0, at:Date.now()}); toast(`${UNAME[u]} play counted`); return; }
+  if(a==='undoPlay'){ const pl=g.plays[g.plays.length-1]; if(pl){ reversePlay(g, pl); toast('Undid: '+pl.desc); } return; }
+  if(a==='delPlay'){ const pl=g.plays.find(x=>x.id===b.dataset.id); if(!pl || !confirm('Delete this play? Its stats and points are removed.')) return; reversePlay(g, pl); return; }
+  if(a==='unit'){ ui.unit=b.dataset.u; $('#lineup').innerHTML=lineupCard(g); return; }
+  if(a==='lineup'){ const arr=ensureUnits(g)[ui.unit], i=arr.indexOf(b.dataset.pid); i>=0?arr.splice(i,1):arr.push(b.dataset.pid); $('#lineup').innerHTML=lineupCard(g); save(); return; }
+  if(a==='unitSave'){ const t=team(g.teamId); t.units ||= {off:[],def:[],st:[]}; t.units[ui.unit]=[...ensureUnits(g)[ui.unit]]; save(); toast(`Saved default ${UNAME[ui.unit].toLowerCase()} lineup`); return; }
+  if(a==='unitLoad'){ const t=team(g.teamId); ensureUnits(g)[ui.unit]=[...(t.units?.[ui.unit]||[])]; $('#lineup').innerHTML=lineupCard(g); save(); return; }
+  if(a==='unitClear'){ ensureUnits(g)[ui.unit]=[]; $('#lineup').innerHTML=lineupCard(g); save(); return; }
   if(a==='pts'){ const q = ui.q[g.id] ?? lastQ(g), side=b.dataset.side, p=+b.dataset.p;
     g[side][q]=num(g[side][q])+p; g.log.push({side,q,p}); if(g.log.length>60) g.log.shift();
     if(g.status==='scheduled') g.status='live'; ui.q[g.id]=q; $('#scorecard').innerHTML=scoreCard(g); save(); return; }
@@ -606,6 +673,7 @@ document.addEventListener('change', async e => {
       if(!confirm('Replace the data on this device with this backup? You\'ll unlock it with the password it was saved with.')) return;
       clearTimeout(saveTimer); localStorage.setItem(VAULT, JSON.stringify(v)); KEY=null; DB=null; showLock(); }
     catch(_){ toast('That isn\'t a valid backup file'); } return; }
+  if(el.id==='pkind'){ ui.play.kind=el.value; return; }
   const kind = el.dataset.edit; if(!kind) return;
   const gid = location.hash.split('/')[2], g = game(gid);
   if(kind==='player'){ const p=team(el.dataset.tid).players.find(x=>x.id===el.dataset.pid); p[el.dataset.f]=el.value.trim(); save(); }
@@ -614,6 +682,7 @@ document.addEventListener('change', async e => {
   else if(kind==='stat'){ const st=g.stats[el.dataset.pid] ||= {}; const v=el.value===''?0:Number(el.value);
     if(v) st[el.dataset.k]=v; else delete st[el.dataset.k]; if(!Object.keys(st).length) delete g.stats[el.dataset.pid];
     $('#statfoot').innerHTML=statFoot(g); save(); }
+  else if(kind==='mpr'){ team(el.dataset.tid).mpr=num(el.value); save(); $('#lineup').innerHTML=lineupCard(game(location.hash.split('/')[2])); }
   else if(kind==='team'){ team(el.dataset.tid).name=el.value.trim()||'Team'; save(); render(); }
   else if(kind==='db'){ DB[el.dataset.f]=el.value.trim(); save(); render(); }
 });

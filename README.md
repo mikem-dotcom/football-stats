@@ -49,5 +49,10 @@ When the token expires, create a new one and reconnect in Settings.
 - **Live scoring:** pick the quarter and tap +6 / +1 / +2 / +3 for either side, with Undo. You can also type quarter scores directly. Set status to Final to count it in the record.
 - **Copy score update:** one tap copies a text like `FINAL: Varsity 28, Tigers 14` with quarter scores, ready to text or post.
 - **Play-by-play:** tap the play type, tap jersey numbers, enter yards, tap Log play. Score, player stats and season totals update instantly. Supports run, pass complete/incomplete, offensive fumble (lost or kept), INT thrown, 2-pt conversion, PAT (1 or 2 pts), field goal, tackles (multiple tacklers, for loss), sack, interception, fumble forced/recovered, pass defended, return TD and safety. Delete a play to reverse its stats and points.
+- **Undo:** the ↶ Undo button next to Log play reverses the last play (stats, points, play counts).
+- **Tackles:** one tackler = solo tackle; two or more = an assist for each (TFL split ½ each). Total = solo + assists.
+- **Penalties:** log ours (optional flagged player) or theirs, with type and yards. Game shows penalty totals for both teams.
+- **Play counts (minimum play rule):** set the Offense, Defense and Special teams lineups on the game page (save as team default to reuse). Every logged play counts for that unit plus anyone credited with a stat; use "+ Off/Def/ST play" for snaps with no stat. Set *Min plays per player* to highlight anyone short.
+- **Player pages:** tap a name (or 📊 on the roster) for season totals, game-by-game stats, and plays per game.
 - **Player stats:** filled in automatically from plays; type in the table to adjust.
 - **Season stats:** totals, averages, leaders, and CSV export.
